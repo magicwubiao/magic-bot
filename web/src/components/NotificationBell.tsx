@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell } from "lucide-react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
+import { fmtRelative } from "../utils";
 
 interface Notification {
   id: string;
@@ -69,8 +70,15 @@ export function NotificationBell() {
     const onDoc = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
     document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   async function toggle() {
@@ -97,14 +105,16 @@ export function NotificationBell() {
         type="button"
         className="icon-btn notif-btn"
         title="通知"
-        aria-label="通知"
+        aria-label={unread > 0 ? `通知，${unread} 条未读` : "通知"}
+        aria-haspopup="true"
+        aria-expanded={open}
         onClick={() => void toggle()}
       >
         <Bell size={16} />
         {unread > 0 ? <span className="notif-dot">{unread > 99 ? "99+" : unread}</span> : null}
       </button>
       {open ? (
-        <div className="notif-panel">
+        <div className="notif-panel" role="menu" aria-label="通知列表">
           <div className="notif-head">
             <strong>通知</strong>
             <span className="muted">{items.length ? `${items.length} 条` : ""}</span>
@@ -121,11 +131,14 @@ export function NotificationBell() {
                     key={n.id}
                     type="button"
                     className="notif-item"
+                    role="menuitem"
                     onClick={() => openItem(n)}
                   >
                     <div className="notif-title">{n.title}</div>
                     {n.body ? <div className="notif-body">{n.body}</div> : null}
-                    <div className="notif-time">{new Date(n.created_at).toLocaleString()}</div>
+                    <div className="notif-time" title={new Date(n.created_at).toLocaleString()}>
+                      {fmtRelative(n.created_at) || new Date(n.created_at).toLocaleString()}
+                    </div>
                   </button>
                 ))}
             </div>

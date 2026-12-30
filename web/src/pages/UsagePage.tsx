@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { BarChart } from "../components/Charts";
+import { confirmDialog } from "../components/Dialog";
 import { fmtMicrosToUSD, fmtNum, fmtTime, fmtUSD } from "../utils";
 
 interface Totals {
@@ -125,7 +126,15 @@ export function UsagePage() {
   }
 
   async function removeOverride(model: string) {
-    if (!window.confirm("删除模型 " + model + " 的单价覆盖？")) return;
+    if (
+      !(await confirmDialog({
+        title: "删除单价覆盖",
+        message: "删除模型 " + model + " 的单价覆盖？",
+        confirmText: "删除",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/pricing/" + encodeURIComponent(model), { method: "DELETE" });
       setTick((t) => t + 1);

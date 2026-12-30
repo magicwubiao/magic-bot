@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtTime } from "../utils";
+import { confirmDialog } from "../components/Dialog";
 
 interface AuthSession {
   id: string;
@@ -99,7 +100,13 @@ export function SecurityPage() {
   }
 
   async function revokeSession(s: AuthSession) {
-    if (!window.confirm(s.current ? "撤销当前会话会让你退出登录，继续？" : "撤销这个会话？")) return;
+    const ok = await confirmDialog({
+      title: "撤销会话",
+      message: s.current ? "撤销当前会话会让你退出登录，继续？" : "撤销这个会话？",
+      confirmText: "撤销",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api("/api/auth/sessions/" + encodeURIComponent(s.id), { method: "DELETE" });
       if (s.current) {
@@ -114,7 +121,15 @@ export function SecurityPage() {
   }
 
   async function revokeOthers() {
-    if (!window.confirm("撤销除当前会话外的其他所有会话？")) return;
+    if (
+      !(await confirmDialog({
+        title: "撤销其他会话",
+        message: "撤销除当前会话外的其他所有会话？",
+        confirmText: "全部撤销",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/auth/sessions/others", { method: "DELETE" });
       toast("其他会话已撤销");
@@ -125,7 +140,15 @@ export function SecurityPage() {
   }
 
   async function logoutAll() {
-    if (!window.confirm("退出所有设备（包括当前会话）？")) return;
+    if (
+      !(await confirmDialog({
+        title: "退出所有设备",
+        message: "退出所有设备（包括当前会话）？",
+        confirmText: "全部退出",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/auth/logout-all", { method: "POST", body: {} });
       await logout();

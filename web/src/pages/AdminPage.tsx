@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtBytes, fmtNum, fmtTime } from "../utils";
+import { confirmDialog, promptDialog } from "../components/Dialog";
 
 interface UserRow {
   id: number;
@@ -208,9 +209,16 @@ export function AdminPage() {
                       <button
                         type="button"
                         className="btn ghost sm"
-                        onClick={() => {
+                        onClick={async () => {
                           const next = u.role === "admin" ? "user" : "admin";
-                          if (window.confirm("将该用户角色改为 " + next + "？")) {
+                          if (
+                            await confirmDialog({
+                              title: "修改角色",
+                              message: "将该用户角色改为 " + next + "？",
+                              confirmText: "确认修改",
+                              danger: next === "user",
+                            })
+                          ) {
                             void patchUser(u.id, { role: next });
                           }
                         }}
@@ -220,9 +228,16 @@ export function AdminPage() {
                       <button
                         type="button"
                         className="btn ghost sm"
-                        onClick={() => {
+                        onClick={async () => {
                           const next = u.status === "active" ? "disabled" : "active";
-                          if (window.confirm((next === "disabled" ? "禁用" : "启用") + "该用户？")) {
+                          if (
+                            await confirmDialog({
+                              title: next === "disabled" ? "禁用用户" : "启用用户",
+                              message: (next === "disabled" ? "禁用" : "启用") + "该用户？",
+                              confirmText: next === "disabled" ? "禁用" : "启用",
+                              danger: next === "disabled",
+                            })
+                          ) {
                             void patchUser(u.id, { status: next });
                           }
                         }}
@@ -232,11 +247,15 @@ export function AdminPage() {
                       <button
                         type="button"
                         className="btn ghost sm"
-                        onClick={() => {
-                          const raw = window.prompt(
-                            "设置月度 Token 配额（0 表示不限）：",
-                            String(u.monthly_token_quota || 0),
-                          );
+                        onClick={async () => {
+                          const raw = await promptDialog({
+                            title: "设置月度 Token 配额",
+                            message: "月度 Token 配额（0 表示不限）：",
+                            label: "配额",
+                            defaultValue: String(u.monthly_token_quota || 0),
+                            inputType: "number",
+                            confirmText: "保存",
+                          });
                           if (raw === null) return;
                           const n = Number(raw);
                           if (!isFinite(n) || n < 0) {
@@ -251,9 +270,20 @@ export function AdminPage() {
                       <button
                         type="button"
                         className="btn ghost sm"
-                        onClick={() => {
-                          const pw = window.prompt("输入新密码（至少 8 位）：");
+                        onClick={async () => {
+                          const pw = await promptDialog({
+                            title: "重置用户密码",
+                            message: "输入新密码（至少 8 位）：",
+                            label: "新密码",
+                            inputType: "password",
+                            confirmText: "重置密码",
+                            required: true,
+                          });
                           if (!pw) return;
+                          if (pw.length < 8) {
+                            toast("密码至少 8 位", true);
+                            return;
+                          }
                           void patchUser(u.id, { password: pw });
                         }}
                       >

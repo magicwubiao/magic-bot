@@ -3,6 +3,7 @@ import type { ChangeEvent } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtBytes, fmtNum, fmtTime } from "../utils";
+import { confirmDialog } from "../components/Dialog";
 
 interface KB {
   id: number;
@@ -102,7 +103,15 @@ export function KBPage() {
 
   async function deleteKB() {
     if (!current) return;
-    if (!window.confirm(`确定删除知识库「${current.kb.name}」及其全部文档？`)) return;
+    if (
+      !(await confirmDialog({
+        title: "删除知识库",
+        message: `确定删除知识库「${current.kb.name}」及其全部文档？`,
+        confirmText: "删除",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/kb/" + current.kb.id, { method: "DELETE" });
       setCurrentId(null);
@@ -156,7 +165,15 @@ export function KBPage() {
 
   async function deleteDoc(doc: KBDoc) {
     if (!current) return;
-    if (!window.confirm("删除该文档及其索引？")) return;
+    if (
+      !(await confirmDialog({
+        title: "删除文档",
+        message: "删除该文档及其索引？",
+        confirmText: "删除",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/kb/" + current.kb.id + "/documents/" + doc.id, { method: "DELETE" });
       toast("文档已删除");

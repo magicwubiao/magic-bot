@@ -7,12 +7,15 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Search,
   Sun,
 } from "lucide-react";
 import { GROUP_LABELS, GROUP_ORDER, NAV, titleFor } from "../nav";
 import { useApp } from "../context";
 import { LogoMark } from "./Logo";
 import { NotificationBell } from "./NotificationBell";
+import { CommandPalette } from "./CommandPalette";
+import { beginNewChat } from "../pages/ChatPage";
 
 interface LayoutProps {
   view: string;
@@ -55,6 +58,7 @@ export function Layout({ view, children }: LayoutProps) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const isMobile = useIsMobile();
 
   useEffect(() => {
@@ -78,6 +82,41 @@ export function Layout({ view, children }: LayoutProps) {
     setMobileOpen(false);
   }, [view]);
 
+  useEffect(() => {
+    document.title = `${titleFor(view)} · Magic Bot`;
+  }, [view]);
+
+  // Global Ctrl/Cmd+K opens the command palette.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Esc closes the mobile drawer.
+  useEffect(() => {
+    if (!mobileOpen || !isMobile) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileOpen, isMobile]);
+
+  // "New chat" may be triggered from any view: reset the shared cache first so
+  // a freshly mounted ChatPage starts clean, then notify a mounted ChatPage.
+  function startNewChat() {
+    beginNewChat();
+    navigate("chat");
+    setMobileOpen(false);
+    window.dispatchEvent(new Event("mb:new-chat"));
+  }
+
   const items = NAV.filter((n) => !n.adminOnly || isAdmin);
   const groups = GROUP_ORDER.map((g) => ({
     id: g,
@@ -90,12 +129,6 @@ export function Layout({ view, children }: LayoutProps) {
   const showTopToggle = isMobile || collapsed;
   const displayName = user?.name || user?.email || (me.source === "static" ? "静态密钥会话" : "匿名会话");
   const initial = (user?.name || user?.email || "M").slice(0, 1);
-
-  function startNewChat() {
-    navigate("chat");
-    setMobileOpen(false);
-    window.dispatchEvent(new Event("mb:new-chat"));
-  }
 
   return (
     <div className="layout">
@@ -131,11 +164,13 @@ export function Layout({ view, children }: LayoutProps) {
               <div className="side-group">{g.label}</div>
               {g.items.map((n) => {
                 const Icon = n.icon;
+                const active = view === n.id;
                 return (
                   <button
                     key={n.id}
                     type="button"
-                    className={"nav-item" + (view === n.id ? " active" : "")}
+                    className={"nav-item" + (active ? " active" : "")}
+                    aria-current={active ? "page" : undefined}
                     onClick={() => {
                       navigate(n.id);
                       setMobileOpen(false);
@@ -200,6 +235,17 @@ export function Layout({ view, children }: LayoutProps) {
             <h1>{titleFor(view)}</h1>
           </div>
           <div className="topbar-right">
+            <button
+              type="button"
+              className="topbar-search"
+              title="搜索页面或操作（Ctrl+K）"
+              aria-label="搜索页面或操作"
+              onClick={() => setPaletteOpen(true)}
+            >
+              <Search size={14} aria-hidden="true" />
+              <span>搜索…</span>
+              <kbd>Ctrl K</kbd>
+            </button>
             <NotificationBell />
             <button
               type="button"
@@ -220,6 +266,17 @@ export function Layout({ view, children }: LayoutProps) {
         </header>
         <section className={"view" + (view === "chat" ? " view-chat" : "")}>{children}</section>
       </main>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={navigate}
+        onNewChat={startNewChat}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onLogout={() => void logout()}
+        isAdmin={isAdmin}
+        theme={theme}
+      />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtNum, fmtTime } from "../utils";
+import { confirmDialog } from "../components/Dialog";
 
 interface Provider {
   name: string;
@@ -43,7 +44,15 @@ export function ConnectorsPage() {
   }, [load]);
 
   async function disconnect(a: Account) {
-    if (!window.confirm("断开这个账号？机器人将无法再调用它。")) return;
+    if (
+      !(await confirmDialog({
+        title: "断开账号",
+        message: "断开这个账号？机器人将无法再调用它。",
+        confirmText: "断开",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/oauth/accounts/" + a.id, { method: "DELETE" });
       toast("已断开");

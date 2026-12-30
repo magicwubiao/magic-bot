@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtNum } from "../utils";
+import { confirmDialog, promptDialog } from "../components/Dialog";
 
 interface Template {
   id: string | number;
@@ -129,7 +130,15 @@ export function TemplatesPage() {
   }
 
   async function install(t: Template) {
-    const botName = window.prompt("新机器人的名称（小写字母、数字、中划线）：", t.name);
+    const botName = await promptDialog({
+      title: "安装模板",
+      message: "新机器人的名称（小写字母、数字、中划线）：",
+      label: "机器人名称",
+      defaultValue: t.name,
+      placeholder: "my-bot",
+      confirmText: "安装",
+      required: true,
+    });
     if (botName === null) return;
     const trimmed = botName.trim();
     if (!trimmed) return;
@@ -147,7 +156,15 @@ export function TemplatesPage() {
   }
 
   async function remove(t: Template) {
-    if (!window.confirm("删除模板「" + t.name + "」？")) return;
+    if (
+      !(await confirmDialog({
+        title: "删除模板",
+        message: "删除模板「" + t.name + "」？",
+        confirmText: "删除",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/templates/" + t.id, { method: "DELETE" });
       toast("已删除");

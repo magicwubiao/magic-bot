@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
+import { confirmDialog } from "../components/Dialog";
 
 interface Reminder {
   id: string;
@@ -59,7 +60,16 @@ export function RemindersPage() {
   }
 
   async function remove(id: string) {
-    if (!window.confirm("确定取消该提醒？")) return;
+    if (
+      !(await confirmDialog({
+        title: "取消提醒",
+        message: "确定取消该提醒？",
+        confirmText: "取消提醒",
+        cancelText: "保留",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/reminders/" + encodeURIComponent(id), { method: "DELETE" });
       toast("已取消");

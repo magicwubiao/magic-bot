@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtNum, fmtTime, fmtUSD } from "../utils";
+import { confirmDialog } from "../components/Dialog";
 
 interface Plan {
   id: string;
@@ -110,7 +111,14 @@ export function TeamPage() {
   }, [load]);
 
   async function switchPlan(plan: string) {
-    if (!window.confirm("切换到套餐 " + plan + "？付费套餐将创建待支付订单，由管理员确认后生效。")) return;
+    if (
+      !(await confirmDialog({
+        title: "切换套餐",
+        message: "切换到套餐 " + plan + "？付费套餐将创建待支付订单，由管理员确认后生效。",
+        confirmText: "切换",
+      }))
+    )
+      return;
     try {
       const res = await api<{ plan?: string; order?: Order | null }>("/api/billing/orders", {
         method: "POST",
@@ -128,7 +136,14 @@ export function TeamPage() {
   }
 
   async function confirmOrder(o: Order) {
-    if (!window.confirm("确认订单 #" + o.id + " 已收款并生效套餐 " + o.plan + "？")) return;
+    if (
+      !(await confirmDialog({
+        title: "确认订单",
+        message: "确认订单 #" + o.id + " 已收款并生效套餐 " + o.plan + "？",
+        confirmText: "确认收款",
+      }))
+    )
+      return;
     try {
       await api("/api/billing/orders/" + o.id + "/confirm", { method: "POST", body: {} });
       toast("订单已确认，套餐已生效");
@@ -139,7 +154,16 @@ export function TeamPage() {
   }
 
   async function cancelOrder(o: Order) {
-    if (!window.confirm("取消订单 #" + o.id + "？")) return;
+    if (
+      !(await confirmDialog({
+        title: "取消订单",
+        message: "取消订单 #" + o.id + "？",
+        confirmText: "取消订单",
+        cancelText: "保留",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/billing/orders/" + o.id, { method: "DELETE" });
       toast("订单已取消");
@@ -169,7 +193,15 @@ export function TeamPage() {
   }
 
   async function revokeInvite(inv: Invite) {
-    if (!window.confirm("撤销发给 " + inv.email + " 的邀请？")) return;
+    if (
+      !(await confirmDialog({
+        title: "撤销邀请",
+        message: "撤销发给 " + inv.email + " 的邀请？",
+        confirmText: "撤销",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/team/invites/" + inv.id, { method: "DELETE" });
       toast("邀请已撤销");
@@ -229,7 +261,15 @@ export function TeamPage() {
   }
 
   async function removeMember(m: Member) {
-    if (!window.confirm("将该成员移出团队？")) return;
+    if (
+      !(await confirmDialog({
+        title: "移出成员",
+        message: "将该成员移出团队？",
+        confirmText: "移出",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/team/members/" + m.user_id, { method: "DELETE" });
       toast("已移除");

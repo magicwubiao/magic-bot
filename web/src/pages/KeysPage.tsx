@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtNum, fmtTime } from "../utils";
+import { confirmDialog } from "../components/Dialog";
 
 interface APIKey {
   id: string | number;
@@ -63,7 +64,15 @@ export function KeysPage() {
   }
 
   async function revoke(k: APIKey) {
-    if (!window.confirm("撤销后该 Key 立即失效，确定继续？")) return;
+    if (
+      !(await confirmDialog({
+        title: "撤销 API Key",
+        message: "撤销后该 Key 立即失效，确定继续？",
+        confirmText: "撤销",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/keys/" + k.id, { method: "DELETE" });
       toast("已撤销");

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtNum, fmtTime } from "../utils";
+import { confirmDialog } from "../components/Dialog";
 
 interface Routine {
   id: string;
@@ -144,7 +145,15 @@ export function RoutinesPage() {
   }
 
   async function remove(rt: Routine) {
-    if (!window.confirm("删除这个例行任务？")) return;
+    if (
+      !(await confirmDialog({
+        title: "删除例行任务",
+        message: "删除这个例行任务？",
+        confirmText: "删除",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/routines/" + encodeURIComponent(rt.id), { method: "DELETE" });
       toast("已删除");

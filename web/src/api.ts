@@ -18,42 +18,86 @@ async function parseBody(res: Response): Promise<any> {
   }
 }
 
-function messageFor(res: Response, data: any): string {
-  let msg = "HTTP " + res.status;
-  if (data && data.error) {
-    msg = typeof data.error === "string" ? data.error : data.error.message || msg;
+function defaultMessage(status: number): string {
+  switch (status) {
+    case 400:
+      return "请求参数有误，请检查后重试";
+    case 401:
+      return "登录已过期，请重新登录";
+    case 403:
+      return "没有权限执行此操作";
+    case 404:
+      return "请求的资源不存在";
+    case 409:
+      return "操作冲突，请刷新后重试";
+    case 413:
+      return "提交的内容过大";
+    case 429:
+      return "请求过于频繁，请稍后再试";
+    default:
+      return status >= 500 ? "服务暂时不可用，请稍后重试" : "请求失败（HTTP " + status + "）";
   }
-  return msg;
+}
+
+function messageFor(res: Response, data: any): string {
+  if (data && data.error) {
+    if (typeof data.error === "string") return data.error;
+    if (data.error.message) return data.error.message;
+  }
+  return defaultMessage(res.status);
+}
+
+function notifyUnauthorized(path: string) {
+  if (path.startsWith("/api/auth/")) return;
+  try {
+    window.dispatchEvent(new Event("mb:unauthorized"));
+  } catch {
+    /* ignore */
+  }
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(path, init);
+  } catch (e) {
+    // Preserve aborts (callers such as chat streaming handle them explicitly).
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ApiError("无法连接服务器，请检查网络或确认服务正在运行", 0);
+  }
+  if (res.status === 401) notifyUnauthorized(path);
+  return res;
 }
 
 export async function api<T = any>(
   path: string,
-  opts: { method?: string; body?: unknown } = {},
+  opts: { method?: string; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
   const init: RequestInit = {
     method: opts.method || "GET",
     credentials: "same-origin",
     headers: {},
   };
+  if (opts.signal) init.signal = opts.signal;
   if (opts.body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(opts.body);
   }
-  const res = await fetch(path, init);
+  const res = await send(path, init);
   const data = await parseBody(res);
   if (!res.ok) throw new ApiError(messageFor(res, data), res.status);
   return data as T;
 }
 
 export async function uploadForm<T = any>(path: string, form: FormData): Promise<T> {
-  const res = await fetch(path, { method: "POST", credentials: "same-origin", body: form });
+  const res = await send(path, { method: "POST", credentials: "same-origin", body: form });
   const data = await parseBody(res);
   if (!res.ok) throw new ApiError(messageFor(res, data), res.status);
   return data as T;
 }
 
 export async function postBlob(path: string, body: unknown): Promise<Blob> {
-  const res = await fetch(path, {
+  const res = await send(path, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
@@ -67,5 +111,6 @@ export async function postBlob(path: string, body: unknown): Promise<Blob> {
 }
 
 export function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  if (e instanceof Error) return e.message;
+  return String(e);
 }

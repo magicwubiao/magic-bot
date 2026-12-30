@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtBytes, fmtTime } from "../utils";
+import { confirmDialog, promptDialog } from "../components/Dialog";
 
 interface WorkspaceInfo {
   bot: string;
@@ -119,8 +120,16 @@ export function WorkspacePage() {
     }
   }
 
-  function startNew() {
-    const rel = window.prompt("新文件名（可含子目录，例如 notes/todo.md）：", "");
+  async function startNew() {
+    const rel = await promptDialog({
+      title: "新建文件",
+      message: "新文件名（可含子目录，例如 notes/todo.md）：",
+      label: "文件路径",
+      defaultValue: "",
+      placeholder: "notes/todo.md",
+      confirmText: "新建",
+      required: true,
+    });
     if (rel === null) return;
     const trimmed = rel.trim().replace(/^\/+/, "");
     if (!trimmed) return;
@@ -157,7 +166,15 @@ export function WorkspacePage() {
 
   async function removeEntry(e: Entry) {
     const tip = e.dir ? "删除目录 " + e.path + " 及其中所有文件？" : "删除文件 " + e.path + "？";
-    if (!window.confirm(tip)) return;
+    if (
+      !(await confirmDialog({
+        title: e.dir ? "删除目录" : "删除文件",
+        message: tip,
+        confirmText: "删除",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api(
         "/api/workspaces/" +
@@ -230,7 +247,7 @@ export function WorkspacePage() {
               <button type="button" className="btn ghost" disabled={busy} onClick={() => void loadDir(bot, path)}>
                 刷新
               </button>
-              <button type="button" className="btn" onClick={startNew}>
+              <button type="button" className="btn" onClick={() => void startNew()}>
                 新建文件
               </button>
             </div>

@@ -1,27 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ChangeEvent, KeyboardEvent } from "react";
 import {
+  AlertCircle,
+  ArrowDown,
   ArrowUp,
+  Check,
+  Copy,
   FileText,
   Image as ImageIcon,
   Languages,
-  Loader2,
   Mic,
   PenLine,
+  RefreshCw,
   Sparkles,
   Square,
   Trash2,
 } from "lucide-react";
 import { api, errMsg, uploadForm } from "../api";
 import { useApp } from "../context";
-import { imageFileToDataURL, mediaErr } from "../utils";
+import { copyText, imageFileToDataURL, mediaErr } from "../utils";
 import { LogoMark } from "../components/Logo";
+import { Markdown } from "../components/Markdown";
+import { confirmDialog } from "../components/Dialog";
 
 interface ChatMsg {
   role: "user" | "assistant";
   content: string;
   images?: string[];
   streaming?: boolean;
+  error?: string;
+  aborted?: boolean;
 }
 
 interface SessionEntry {
@@ -46,9 +54,23 @@ const chatCache: { bot: string; session: string; messages: ChatMsg[] } = {
   messages: [],
 };
 
+// Unsent drafts per bot + session so switching sessions never loses typing.
+const drafts = new Map<string, string>();
+
+function draftKeyOf(bot: string, session: string): string {
+  return bot + "\u0000" + (session || "default");
+}
+
 export function resetChatCache() {
   chatCache.bot = "";
   chatCache.session = "default";
+  chatCache.messages = [];
+  drafts.clear();
+}
+
+/** Reset the cached conversation before the chat view mounts (e.g. from the sidebar). */
+export function beginNewChat() {
+  chatCache.session = "s-" + Date.now().toString(36);
   chatCache.messages = [];
 }
 
@@ -58,19 +80,34 @@ export function ChatPage() {
   const { bots, loadBots, user, toast } = useApp();
   const [bot, setBotState] = useState(chatCache.bot);
   const [session, setSessionState] = useState(chatCache.session || "default");
-  const [messages, setMessagesState] = useState<ChatMsg[]>(chatCache.messages);
+  const [messages, setMessagesState] = useState<ChatMsg[]>(() => {
+    // A previous view may have unmounted mid-stream; normalize leftovers.
+    const list = chatCache.messages.map((m) =>
+      m.streaming ? { ...m, streaming: false, aborted: true } : m,
+    );
+    chatCache.messages = list;
+    return list;
+  });
   const [sessions, setSessions] = useState<SessionEntry[]>([]);
-  const [text, setText] = useState("");
+  const [text, setText] = useState<string>(
+    () => drafts.get(draftKeyOf(chatCache.bot, chatCache.session || "default")) || "",
+  );
   const [images, setImages] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
 
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const msgsRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const stickRef = useRef(true);
+  const draftKeyRef = useRef(draftKeyOf(chatCache.bot, chatCache.session || "default"));
+  const copyTimerRef = useRef<number | undefined>(undefined);
 
   function setBot(next: string) {
     chatCache.bot = next;
@@ -99,6 +136,18 @@ export function ChatPage() {
     }
   }, [bots, bot]);
 
+  // Persist the draft for the active bot/session and restore when it changes.
+  const draftKey = draftKeyOf(bot, session);
+  useEffect(() => {
+    if (draftKeyRef.current !== draftKey) {
+      drafts.set(draftKeyRef.current, text);
+      draftKeyRef.current = draftKey;
+      setText(drafts.get(draftKey) || "");
+    } else {
+      drafts.set(draftKey, text);
+    }
+  }, [draftKey, text]);
+
   useEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
@@ -108,16 +157,19 @@ export function ChatPage() {
 
   useEffect(() => {
     const box = msgsRef.current;
-    if (box) box.scrollTop = box.scrollHeight;
+    if (box && stickRef.current) box.scrollTop = box.scrollHeight;
   }, [messages]);
 
   useEffect(() => {
     const onNewChat = () => {
+      abortRef.current?.abort();
+      stickRef.current = true;
+      setAtBottom(true);
+      beginNewChat();
       commitMessages(() => []);
-      setSession("s-" + Date.now().toString(36));
-      setText("");
+      setSession(chatCache.session);
       setImages([]);
-      taRef.current?.focus();
+      window.setTimeout(() => taRef.current?.focus(), 0);
       toast("已开始新对话");
     };
     window.addEventListener("mb:new-chat", onNewChat);
@@ -170,6 +222,8 @@ export function ChatPage() {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
+      abortRef.current?.abort();
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -179,6 +233,8 @@ export function ChatPage() {
         "/api/sessions/" + encodeURIComponent(rawId) + "?bot=" + encodeURIComponent(bot),
       );
       setSession(shortId);
+      stickRef.current = true;
+      setAtBottom(true);
       commitMessages(() =>
         (detail.messages || []).map((m) => ({
           role: m.role === "user" ? "user" : "assistant",
@@ -191,9 +247,19 @@ export function ChatPage() {
   }
 
   async function resetSession() {
+    if (busy) return;
+    const ok = await confirmDialog({
+      title: "清空当前会话",
+      message: "确定清空当前会话的全部消息？此操作不可恢复。",
+      confirmText: "清空",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api("/api/reset", { method: "POST", body: { session_id: session, bot } });
       commitMessages(() => []);
+      stickRef.current = true;
+      setAtBottom(true);
       toast("会话已清空");
     } catch (e) {
       toast("清空失败：" + errMsg(e), true);
@@ -280,33 +346,38 @@ export function ChatPage() {
     }
   }
 
-  async function send() {
-    const content = text.trim();
-    if ((!content && images.length === 0) || busy) return;
-    const imgs = images.slice();
+  async function streamReply(content: string, imgs: string[], userMsg: ChatMsg | null) {
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
-    setText("");
-    setImages([]);
-    const userMsg: ChatMsg = { role: "user", content, images: imgs.length ? imgs : undefined };
+    stickRef.current = true;
+    setAtBottom(true);
     const assistantMsg: ChatMsg = { role: "assistant", content: "", streaming: true };
-    commitMessages((prev) => [...prev, userMsg, assistantMsg]);
+    commitMessages((prev) => (userMsg ? [...prev, userMsg, assistantMsg] : [...prev, assistantMsg]));
 
     const updateLast = (fn: (m: ChatMsg) => ChatMsg) => {
       commitMessages((prev) => {
-        if (!prev.length) return prev;
+        const idx = prev.length - 1;
+        if (idx < 0 || prev[idx].role !== "assistant") return prev;
         const next = prev.slice();
-        const last = next[next.length - 1];
-        if (last.role !== "assistant") return prev;
-        next[next.length - 1] = fn(last);
+        next[idx] = fn(next[idx]);
         return next;
       });
     };
 
+    let gotContent = false;
+    // Put the prompt back so a failed attempt never forces retyping.
+    const restoreInput = () => {
+      if (!content && !imgs.length) return;
+      setText((prev) => (prev ? prev : content));
+      if (imgs.length) setImages((prev) => (prev.length ? prev : imgs));
+    };
     try {
       const res = await fetch("/api/chat/stream", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           text: content,
           session_id: session || "default",
@@ -316,7 +387,7 @@ export function ChatPage() {
       });
       if (!res.ok) {
         const raw = await res.text();
-        let msg = "HTTP " + res.status;
+        let msg = res.status === 401 ? "登录已过期，请重新登录" : "请求失败（HTTP " + res.status + "）";
         try {
           const ej = JSON.parse(raw);
           if (ej && ej.error) msg = typeof ej.error === "string" ? ej.error : ej.error.message || msg;
@@ -348,36 +419,101 @@ export function ChatPage() {
               continue;
             }
             if (obj.delta) {
+              gotContent = true;
               updateLast((m) => ({ ...m, content: m.content + obj.delta }));
             } else if (obj.error) {
-              updateLast((m) => ({ ...m, content: (m.content ? m.content + "\n" : "") + "⚠ " + obj.error }));
+              updateLast((m) => ({ ...m, error: String(obj.error) }));
+              if (!gotContent) restoreInput();
             } else if (obj.done && typeof obj.reply === "string") {
+              gotContent = true;
               updateLast((m) => ({ ...m, content: obj.reply }));
             }
           }
         }
       }
-      updateLast((m) => (m.content ? m : { ...m, content: "（空回复）" }));
+      updateLast((m) => (m.content || m.error ? m : { ...m, content: "（空回复）" }));
     } catch (e) {
-      updateLast((m) => ({
-        ...m,
-        content: (m.content ? m.content + "\n" : "") + "请求失败：" + errMsg(e),
-      }));
+      if (controller.signal.aborted) {
+        updateLast((m) => ({ ...m, aborted: true }));
+      } else {
+        const msg = errMsg(e);
+        updateLast((m) => ({ ...m, error: msg }));
+        if (!gotContent) restoreInput();
+      }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       updateLast((m) => ({ ...m, streaming: false }));
       setBusy(false);
     }
   }
 
+  function send() {
+    const content = text.trim();
+    if ((!content && images.length === 0) || busy) return;
+    const imgs = images.slice();
+    setText("");
+    setImages([]);
+    const userMsg: ChatMsg = { role: "user", content, images: imgs.length ? imgs : undefined };
+    void streamReply(content, imgs, userMsg);
+  }
+
+  function stop() {
+    abortRef.current?.abort();
+  }
+
+  function regenerate() {
+    if (busy) return;
+    let idx = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user") {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) return;
+    const userMsg = messages[idx];
+    const trimmed = messages.slice(0, idx + 1);
+    commitMessages(() => trimmed);
+    void streamReply(userMsg.content, userMsg.images || [], null);
+  }
+
+  async function copyMessage(i: number, content: string) {
+    const ok = await copyText(content);
+    if (!ok) {
+      toast("复制失败，请手动选择文本复制", true);
+      return;
+    }
+    setCopiedIdx(i);
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedIdx(null), 1600);
+  }
+
+  function onMsgsScroll() {
+    const box = msgsRef.current;
+    if (!box) return;
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    stickRef.current = near;
+    setAtBottom(near);
+  }
+
+  function scrollToBottom(smooth = false) {
+    const box = msgsRef.current;
+    if (!box) return;
+    stickRef.current = true;
+    setAtBottom(true);
+    if (smooth) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+    else box.scrollTop = box.scrollHeight;
+  }
+
   function onSubmit(ev: FormEvent) {
     ev.preventDefault();
-    void send();
+    send();
   }
 
   function onKeyDown(ev: KeyboardEvent<HTMLTextAreaElement>) {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.nativeEvent.isComposing) {
       ev.preventDefault();
-      void send();
+      send();
     }
   }
 
@@ -393,6 +529,7 @@ export function ChatPage() {
   }
 
   const canSend = !busy && (text.trim().length > 0 || images.length > 0);
+  const hasUser = messages.some((m) => m.role === "user");
 
   return (
     <div className="chat-wrap">
@@ -419,6 +556,7 @@ export function ChatPage() {
             className="ghost-select"
             value=""
             title="加载历史会话"
+            disabled={busy}
             onChange={(e) => {
               const id = e.target.value;
               if (!id) return;
@@ -451,15 +589,16 @@ export function ChatPage() {
         <button
           type="button"
           className="icon-btn danger"
-          title="清空当前会话"
+          title={busy ? "生成中，请先停止生成" : "清空当前会话"}
           aria-label="清空当前会话"
+          disabled={busy}
           onClick={() => void resetSession()}
         >
           <Trash2 size={15} />
         </button>
       </div>
 
-      <div id="chatMsgs" className="chat-body" ref={msgsRef}>
+      <div id="chatMsgs" className="chat-body" ref={msgsRef} onScroll={onMsgsScroll}>
         {messages.length === 0 ? (
           <div className="chat-hero">
             <div className="hero-mark">
@@ -489,33 +628,96 @@ export function ChatPage() {
             </div>
           </div>
         ) : (
-          messages.map((m, i) => (
-            <div key={i} className={"msg-row " + (m.role === "user" ? "user" : "assistant")}>
-              {m.role === "assistant" ? (
-                <div className="msg-avatar" aria-hidden="true">
-                  <span style={{ width: 16, height: 16, display: "inline-flex", color: "var(--muted)" }}>
-                    <LogoMark tile={false} />
-                  </span>
-                </div>
-              ) : null}
-              <div
-                className={
-                  "msg " + (m.role === "user" ? "user" : "assistant") + (m.streaming ? " streaming" : "")
-                }
-              >
-                {m.images && m.images.length ? (
-                  <div className="msg-imgs">
-                    {m.images.map((src, j) => (
-                      <img key={j} src={src} alt={`上传图片 ${j + 1}`} />
-                    ))}
+          messages.map((m, i) => {
+            const isLast = i === messages.length - 1;
+            const isAssistant = m.role === "assistant";
+            return (
+              <div key={i} className={"msg-row " + (isAssistant ? "assistant" : "user")}>
+                {isAssistant ? (
+                  <div className="msg-avatar" aria-hidden="true">
+                    <span
+                      style={{ width: 16, height: 16, display: "inline-flex", color: "var(--muted)" }}
+                    >
+                      <LogoMark tile={false} />
+                    </span>
                   </div>
                 ) : null}
-                {m.content}
+                <div
+                  className={
+                    "msg " + (isAssistant ? "assistant" : "user") + (m.streaming ? " streaming" : "")
+                  }
+                >
+                  {m.images && m.images.length ? (
+                    <div className="msg-imgs">
+                      {m.images.map((src, j) => (
+                        <img key={j} src={src} alt={`上传图片 ${j + 1}`} />
+                      ))}
+                    </div>
+                  ) : null}
+                  {isAssistant ? (
+                    <>
+                      {m.content ? (
+                        <Markdown text={m.content} caret={m.streaming && !!m.content} />
+                      ) : null}
+                      {m.streaming && !m.content && !m.error ? (
+                        <span className="typing" aria-label="正在生成回复">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                      ) : null}
+                      {m.aborted ? <div className="msg-note">已停止生成</div> : null}
+                      {m.error ? (
+                        <div className="msg-error" role="alert">
+                          <AlertCircle size={14} aria-hidden="true" />
+                          <span>{m.error}</span>
+                          {isLast && !busy && hasUser ? (
+                            <button type="button" className="msg-retry" onClick={regenerate}>
+                              重试
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {!m.streaming && m.content ? (
+                        <div className="msg-actions">
+                          <button
+                            type="button"
+                            title="复制回复内容"
+                            onClick={() => void copyMessage(i, m.content)}
+                          >
+                            {copiedIdx === i ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedIdx === i ? "已复制" : "复制"}
+                          </button>
+                          {isLast && !busy && hasUser ? (
+                            <button type="button" title="重新生成回复" onClick={regenerate}>
+                              <RefreshCw size={13} />
+                              重新生成
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    m.content
+                  )}
+                </div>
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
+
+      {messages.length > 0 && !atBottom ? (
+        <button
+          type="button"
+          className="scroll-bottom"
+          onClick={() => scrollToBottom(true)}
+          title="回到最新消息"
+        >
+          <ArrowDown size={14} aria-hidden="true" />
+          回到底部
+        </button>
+      ) : null}
 
       <div className="composer-wrap">
         <form className="composer" onSubmit={onSubmit}>
@@ -550,7 +752,7 @@ export function ChatPage() {
               transcribing
                 ? "正在识别语音…"
                 : busy
-                  ? "正在生成回复…"
+                  ? "正在生成回复，可随时点击停止…"
                   : "输入消息，或描述你想完成的任务…"
             }
             value={text}
@@ -579,23 +781,44 @@ export function ChatPage() {
             >
               {recording ? <Square size={15} /> : <Mic size={17} />}
             </button>
-            {transcribing ? <span className="muted" style={{ fontSize: 12 }}>识别中…</span> : null}
-            {recording ? <span className="muted" style={{ fontSize: 12 }}>录音中…</span> : null}
+            {transcribing ? (
+              <span className="muted" style={{ fontSize: 12 }}>
+                识别中…
+              </span>
+            ) : null}
+            {recording ? (
+              <span className="muted" style={{ fontSize: 12 }}>
+                录音中…
+              </span>
+            ) : null}
             <span className="spacer" />
-            <button
-              className="send-btn"
-              type="submit"
-              id="chatSend"
-              title={busy ? "生成中…" : "发送"}
-              aria-label="发送"
-              disabled={!canSend}
-            >
-              {busy ? <Loader2 size={16} className="spin" /> : <ArrowUp size={17} />}
-            </button>
+            {busy ? (
+              <button
+                className="send-btn stop"
+                type="button"
+                id="chatSend"
+                title="停止生成"
+                aria-label="停止生成"
+                onClick={stop}
+              >
+                <Square size={13} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                className="send-btn"
+                type="submit"
+                id="chatSend"
+                title={canSend ? "发送（Enter）" : "输入消息后发送"}
+                aria-label="发送"
+                disabled={!canSend}
+              >
+                <ArrowUp size={17} />
+              </button>
+            )}
           </div>
         </form>
         <div className="composer-hint">
-          Enter 发送 · Shift+Enter 换行 · 支持图片与语音输入（语音需服务端配置 stt_model）
+          Enter 发送 · Shift+Enter 换行 · Ctrl+K 命令面板 · 支持图片与语音输入
         </div>
       </div>
     </div>

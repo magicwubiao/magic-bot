@@ -27,6 +27,46 @@ export function fmtBytes(n: unknown): string {
   return (v / 1024 / 1024).toFixed(2) + " MB";
 }
 
+export function fmtRelative(iso?: string | null): string {
+  if (!iso) return "";
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return "";
+  const diff = Date.now() - t;
+  if (diff < 0) return "刚刚";
+  if (diff < 60_000) return "刚刚";
+  if (diff < 3_600_000) return Math.floor(diff / 60_000) + " 分钟前";
+  if (diff < 86_400_000) return Math.floor(diff / 3_600_000) + " 小时前";
+  if (diff < 7 * 86_400_000) return Math.floor(diff / 86_400_000) + " 天前";
+  return new Date(t).toLocaleDateString("zh-CN");
+}
+
+/** Copy text to clipboard with a legacy fallback for non-secure contexts. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to execCommand */
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function mediaErr(e: unknown): string {
   if (e instanceof Error && "status" in e && (e as { status?: number }).status === 501) {
     return "服务端未启用媒体功能（请在配置中设置 stt_model / tts_model / image_model）";

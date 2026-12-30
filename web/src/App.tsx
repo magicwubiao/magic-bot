@@ -4,6 +4,8 @@ import type { BotInfo, Me } from "./types";
 import { AppContext, type AppContextValue } from "./context";
 import { TITLES } from "./nav";
 import { Layout } from "./components/Layout";
+import { DialogHost } from "./components/Dialog";
+import { Toasts, type ToastItem } from "./components/Toasts";
 import { AuthPage } from "./pages/AuthPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ChatPage, resetChatCache } from "./pages/ChatPage";
@@ -36,17 +38,46 @@ export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [view, setView] = useState<string>("overview");
   const [bots, setBots] = useState<BotInfo[]>([]);
-  const [toastState, setToastState] = useState<{ msg: string; err: boolean } | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const botsRef = useRef<BotInfo[]>([]);
   const loadedRef = useRef(false);
   const authReadyRef = useRef(false);
-  const toastTimer = useRef<number | undefined>(undefined);
+  const toastIdRef = useRef(1);
+  const toastTimers = useRef<Map<number, number>>(new Map());
+  const unauthorizedAtRef = useRef(0);
 
-  const toast = useCallback((msg: string, isErr = false) => {
-    setToastState({ msg, err: isErr });
-    if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToastState(null), 3200);
+  const dismissToast = useCallback((id: number) => {
+    const timer = toastTimers.current.get(id);
+    if (timer) {
+      window.clearTimeout(timer);
+      toastTimers.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const toast = useCallback(
+    (msg: string, isErr = false) => {
+      const id = toastIdRef.current++;
+      setToasts((prev) => [...prev.slice(-3), { id, msg, kind: isErr ? "err" : "ok" }]);
+      const timer = window.setTimeout(
+        () => {
+          toastTimers.current.delete(id);
+          setToasts((prev) => prev.filter((t) => t.id !== id));
+        },
+        isErr ? 5200 : 3200,
+      );
+      toastTimers.current.set(id, timer);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const timers = toastTimers.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+    };
   }, []);
 
   const refreshMe = useCallback(async () => {
@@ -100,6 +131,29 @@ export function App() {
   useEffect(() => {
     void refreshMe();
   }, [refreshMe]);
+
+  // Expired session: drop back to the login screen instead of leaving every
+  // page stuck on "未授权" errors. Debounced so parallel 401s toast once.
+  useEffect(() => {
+    const onUnauthorized = () => {
+      const now = Date.now();
+      if (now - unauthorizedAtRef.current < 1500) return;
+      unauthorizedAtRef.current = now;
+      loadedRef.current = false;
+      botsRef.current = [];
+      setBots([]);
+      resetChatCache();
+      setMe((prev) => ({
+        authenticated: false,
+        has_users: prev ? prev.has_users : true,
+        open_registration: prev ? prev.open_registration : false,
+        version: prev ? prev.version : undefined,
+      }));
+      toast("登录已过期，请重新登录", true);
+    };
+    window.addEventListener("mb:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("mb:unauthorized", onUnauthorized);
+  }, [toast]);
 
   // Drop cached chat messages whenever the signed-in account changes (logout,
   // expiry, or switching accounts without a full page reload).
@@ -157,9 +211,8 @@ export function App() {
     return (
       <>
         <AuthPage me={me} onAuthenticated={refreshMe} />
-        {toastState ? (
-          <div className={"toast" + (toastState.err ? " err" : "")}>{toastState.msg}</div>
-        ) : null}
+        <DialogHost />
+        <Toasts items={toasts} onDismiss={dismissToast} />
       </>
     );
   }
@@ -221,9 +274,8 @@ export function App() {
   return (
     <AppContext.Provider value={ctxValue}>
       <Layout view={view === "admin" && !isAdmin ? "overview" : view}>{page}</Layout>
-      {toastState ? (
-        <div className={"toast" + (toastState.err ? " err" : "")}>{toastState.msg}</div>
-      ) : null}
+      <DialogHost />
+      <Toasts items={toasts} onDismiss={dismissToast} />
     </AppContext.Provider>
   );
 }

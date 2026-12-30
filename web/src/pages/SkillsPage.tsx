@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtNum, fmtTime } from "../utils";
+import { confirmDialog } from "../components/Dialog";
 
 interface Skill {
   id: string | number;
@@ -64,7 +65,15 @@ export function SkillsPage() {
   }
 
   async function remove(s: Skill) {
-    if (!window.confirm("删除这个技能？")) return;
+    if (
+      !(await confirmDialog({
+        title: "删除技能",
+        message: "删除这个技能？",
+        confirmText: "删除",
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api("/api/skills/" + s.id, { method: "DELETE" });
       toast("已删除");
