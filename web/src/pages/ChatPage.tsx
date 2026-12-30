@@ -6,6 +6,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   Copy,
   FileText,
   Image as ImageIcon,
@@ -21,6 +22,7 @@ import { api, errMsg, uploadForm } from "../api";
 import { useApp } from "../context";
 import { copyText, imageFileToDataURL, mediaErr } from "../utils";
 import { LogoMark } from "../components/Logo";
+import { Dropdown } from "../components/Dropdown";
 import { Markdown } from "../components/Markdown";
 import { confirmDialog } from "../components/Dialog";
 
@@ -536,47 +538,61 @@ export function ChatPage() {
 
   const canSend = !busy && (text.trim().length > 0 || images.length > 0);
   const hasUser = messages.some((m) => m.role === "user");
+  const currentBot = bots.find((b) => b.name === bot);
+  const botLabel = currentBot
+    ? currentBot.name + (currentBot.model ? " · " + currentBot.model : "")
+    : bot || tr("（无机器人）");
 
   return (
     <div className="chat-wrap">
       <div className="chat-head">
         <div className="chat-head-left">
-          <span className="bot-pill" title={tr("选择机器人")}>
-            <span className="bot-dot" />
-            <select id="chatBot" value={bot} onChange={(e) => setBot(e.target.value)}>
-              {bots.length ? (
-                bots.map((b) => (
-                  <option key={b.name} value={b.name}>
-                    {b.name}
-                    {b.model ? ` · ${b.model}` : ""}
-                  </option>
-                ))
-              ) : (
-                <option value="">{tr("（无机器人）")}</option>
-              )}
-            </select>
-          </span>
+          <Dropdown
+            triggerClassName="bot-pill"
+            title={tr("选择机器人")}
+            ariaLabel={tr("选择机器人")}
+            value={bot}
+            options={
+              bots.length
+                ? bots.map((b) => ({
+                    value: b.name,
+                    label: b.name + (b.model ? " · " + b.model : ""),
+                  }))
+                : [{ value: "", label: tr("（无机器人）") }]
+            }
+            onSelect={(v) => setBot(v)}
+            trigger={
+              <>
+                <span className="bot-dot" />
+                <span className="bot-pill-label">{botLabel}</span>
+                <ChevronDown size={13} className="dropdown-caret" aria-hidden="true" />
+              </>
+            }
+          />
 
-          <select
-            id="chatHistory"
-            className="ghost-select"
-            value=""
+          <Dropdown
+            triggerClassName="ghost-select"
             title={tr("加载历史会话")}
+            ariaLabel={tr("加载历史会话")}
             disabled={busy || sessionLoading}
-            onChange={(e) => {
-              const id = e.target.value;
+            value=""
+            emptyText={tr("暂无历史会话")}
+            options={sessions.map((s) => ({
+              value: s.id,
+              label: tr("{id}（{n} 条）", { id: s.id, n: s.messages }),
+            }))}
+            onSelect={(id) => {
               if (!id) return;
               const entry = sessions.find((s) => s.id === id);
               if (entry) void loadSession(entry.raw, entry.id);
             }}
-          >
-            <option value="">{sessionLoading ? tr("加载中…") : tr("历史会话…")}</option>
-            {sessions.map((s) => (
-              <option key={s.raw} value={s.id}>
-                {tr("{id}（{n} 条）", { id: s.id, n: s.messages })}
-              </option>
-            ))}
-          </select>
+            trigger={
+              <>
+                <span>{sessionLoading ? tr("加载中…") : tr("历史会话…")}</span>
+                <ChevronDown size={13} className="dropdown-caret" aria-hidden="true" />
+              </>
+            }
+          />
 
           <input
             id="chatSession"
