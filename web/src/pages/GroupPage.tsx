@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
@@ -27,11 +28,11 @@ export function GroupPage() {
   async function send() {
     const msg = message.trim();
     if (!msg) {
-      toast("请输入消息", true);
+      toast(tr("请输入消息"), true);
       return;
     }
     if (!selected.length) {
-      toast("至少选择一个机器人", true);
+      toast(tr("至少选择一个机器人"), true);
       return;
     }
     setBusy(true);
@@ -42,7 +43,7 @@ export function GroupPage() {
       });
       setReply((d && d.reply) || "");
     } catch (e) {
-      toast("发送失败：" + errMsg(e), true);
+      toast(tr("发送失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setBusy(false);
     }
@@ -51,18 +52,16 @@ export function GroupPage() {
   return (
     <div className="panel">
       <div className="panel-head">
-        <h2>多 Bot 群聊</h2>
+        <h2>{tr("多 Bot 群聊")}</h2>
       </div>
       <p className="panel-sub">
-        每个机器人依次看到用户消息与前面机器人已给出的回复（最多 8 个机器人）；单个机器人回复时也可通过
-        ask_bot 工具向其他机器人咨询。
-      </p>
+        {tr("每个机器人依次看到用户消息与前面机器人已给出的回复（最多 8 个机器人）；单个机器人回复时也可通过 ask_bot 工具向其他机器人咨询。")}</p>
       <div className="field">
-        <label htmlFor="grpId">群组 ID（同一 ID 共享会话上下文）</label>
+        <label htmlFor="grpId">{tr("群组 ID（同一 ID 共享会话上下文）")}</label>
         <input id="grpId" value={groupId} onChange={(e) => setGroupId(e.target.value)} />
       </div>
       <div className="field">
-        <label>参与的机器人</label>
+        <label>{tr("参与的机器人")}</label>
         <div>
           {bots.length ? (
             bots.map((b) => (
@@ -76,21 +75,21 @@ export function GroupPage() {
               </label>
             ))
           ) : (
-            <span className="muted">未配置机器人</span>
+            <span className="muted">{tr("未配置机器人")}</span>
           )}
         </div>
       </div>
       <div className="field">
-        <label htmlFor="grpMsg">消息</label>
+        <label htmlFor="grpMsg">{tr("消息")}</label>
         <textarea
           id="grpMsg"
-          placeholder="向多个机器人提问…"
+          placeholder={tr("向多个机器人提问…")}
           value={message}
           onChange={(e) => setMessage(e.target.value)}
         />
       </div>
       <button type="button" className="btn" onClick={() => void send()} disabled={busy}>
-        {busy ? "生成中…" : "发送"}
+        {busy ? tr("生成中…") : tr("发送")}
       </button>
       {reply ? (
         <div className="panel" style={{ marginTop: 14, boxShadow: "none" }}>

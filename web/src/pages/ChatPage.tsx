@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ChangeEvent, KeyboardEvent } from "react";
 import {
@@ -170,7 +171,7 @@ export function ChatPage() {
       setSession(chatCache.session);
       setImages([]);
       window.setTimeout(() => taRef.current?.focus(), 0);
-      toast("已开始新对话");
+      toast(tr("已开始新对话"));
     };
     window.addEventListener("mb:new-chat", onNewChat);
     return () => window.removeEventListener("mb:new-chat", onNewChat);
@@ -242,16 +243,16 @@ export function ChatPage() {
         })),
       );
     } catch (e) {
-      toast("加载会话失败：" + errMsg(e), true);
+      toast(tr("加载会话失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
   async function resetSession() {
     if (busy) return;
     const ok = await confirmDialog({
-      title: "清空当前会话",
-      message: "确定清空当前会话的全部消息？此操作不可恢复。",
-      confirmText: "清空",
+      title: tr("清空当前会话"),
+      message: tr("确定清空当前会话的全部消息？此操作不可恢复。"),
+      confirmText: tr("清空"),
       danger: true,
     });
     if (!ok) return;
@@ -260,9 +261,9 @@ export function ChatPage() {
       commitMessages(() => []);
       stickRef.current = true;
       setAtBottom(true);
-      toast("会话已清空");
+      toast(tr("会话已清空"));
     } catch (e) {
-      toast("清空失败：" + errMsg(e), true);
+      toast(tr("清空失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
@@ -272,13 +273,13 @@ export function ChatPage() {
     if (!files.length) return;
     const room = MAX_IMAGES - images.length;
     if (room <= 0) {
-      toast("最多附带 4 张图片", true);
+      toast(tr("最多附带 4 张图片"), true);
       return;
     }
     const chosen = files.slice(0, room);
     for (const f of chosen) {
       if (f.size > 20 * 1024 * 1024) {
-        toast("图片过大（单张上限 20 MB）：" + f.name, true);
+        toast(tr("图片过大（单张上限 20 MB）：{name}", { name: f.name }), true);
         return;
       }
     }
@@ -286,7 +287,7 @@ export function ChatPage() {
       const urls = await Promise.all(chosen.map((f) => imageFileToDataURL(f)));
       setImages((prev) => [...prev, ...urls].slice(0, MAX_IMAGES));
     } catch (e) {
-      toast("处理图片失败：" + errMsg(e), true);
+      toast(tr("处理图片失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
@@ -301,7 +302,7 @@ export function ChatPage() {
       return;
     }
     if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") {
-      toast("当前浏览器不支持录音", true);
+      toast(tr("当前浏览器不支持录音"), true);
       return;
     }
     try {
@@ -330,10 +331,10 @@ export function ChatPage() {
           if (recognized) {
             setText((prev) => (prev ? prev + " " : "") + recognized);
           } else {
-            toast("没有识别到语音内容");
+            toast(tr("没有识别到语音内容"));
           }
         } catch (e) {
-          toast("语音识别失败：" + mediaErr(e), true);
+          toast(tr("语音识别失败：{error}", { error: mediaErr(e) }), true);
         } finally {
           setTranscribing(false);
         }
@@ -342,7 +343,7 @@ export function ChatPage() {
       rec.start();
       setRecording(true);
     } catch (e) {
-      toast("无法访问麦克风：" + errMsg(e), true);
+      toast(tr("无法访问麦克风：{error}", { error: errMsg(e) }), true);
     }
   }
 
@@ -387,7 +388,7 @@ export function ChatPage() {
       });
       if (!res.ok) {
         const raw = await res.text();
-        let msg = res.status === 401 ? "登录已过期，请重新登录" : "请求失败（HTTP " + res.status + "）";
+        let msg = res.status === 401 ? tr("登录已过期，请重新登录") : tr("请求失败（HTTP {status}）", { status: res.status });
         try {
           const ej = JSON.parse(raw);
           if (ej && ej.error) msg = typeof ej.error === "string" ? ej.error : ej.error.message || msg;
@@ -397,7 +398,7 @@ export function ChatPage() {
         throw new Error(msg);
       }
       const reader = res.body?.getReader();
-      if (!reader) throw new Error("浏览器不支持流式响应");
+      if (!reader) throw new Error(tr("浏览器不支持流式响应"));
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
       for (;;) {
@@ -431,7 +432,7 @@ export function ChatPage() {
           }
         }
       }
-      updateLast((m) => (m.content || m.error ? m : { ...m, content: "（空回复）" }));
+      updateLast((m) => (m.content || m.error ? m : { ...m, content: tr("（空回复）") }));
     } catch (e) {
       if (controller.signal.aborted) {
         updateLast((m) => ({ ...m, aborted: true }));
@@ -480,7 +481,7 @@ export function ChatPage() {
   async function copyMessage(i: number, content: string) {
     const ok = await copyText(content);
     if (!ok) {
-      toast("复制失败，请手动选择文本复制", true);
+      toast(tr("复制失败，请手动选择文本复制"), true);
       return;
     }
     setCopiedIdx(i);
@@ -535,7 +536,7 @@ export function ChatPage() {
     <div className="chat-wrap">
       <div className="chat-head">
         <div className="chat-head-left">
-          <span className="bot-pill" title="选择机器人">
+          <span className="bot-pill" title={tr("选择机器人")}>
             <span className="bot-dot" />
             <select id="chatBot" value={bot} onChange={(e) => setBot(e.target.value)}>
               {bots.length ? (
@@ -546,7 +547,7 @@ export function ChatPage() {
                   </option>
                 ))
               ) : (
-                <option value="">（无机器人）</option>
+                <option value="">{tr("（无机器人）")}</option>
               )}
             </select>
           </span>
@@ -555,7 +556,7 @@ export function ChatPage() {
             id="chatHistory"
             className="ghost-select"
             value=""
-            title="加载历史会话"
+            title={tr("加载历史会话")}
             disabled={busy}
             onChange={(e) => {
               const id = e.target.value;
@@ -564,10 +565,10 @@ export function ChatPage() {
               if (entry) void loadSession(entry.raw, entry.id);
             }}
           >
-            <option value="">历史会话…</option>
+            <option value="">{tr("历史会话…")}</option>
             {sessions.map((s) => (
               <option key={s.raw} value={s.id}>
-                {s.id}（{s.messages} 条）
+                {tr("{id}（{n} 条）", { id: s.id, n: s.messages })}
               </option>
             ))}
           </select>
@@ -575,8 +576,8 @@ export function ChatPage() {
           <input
             id="chatSession"
             className="session-input"
-            title="会话 ID"
-            aria-label="会话 ID"
+            title={tr("会话 ID")}
+            aria-label={tr("会话 ID")}
             value={session}
             maxLength={64}
             onChange={(e) => setSession(e.target.value)}
@@ -589,8 +590,8 @@ export function ChatPage() {
         <button
           type="button"
           className="icon-btn danger"
-          title={busy ? "生成中，请先停止生成" : "清空当前会话"}
-          aria-label="清空当前会话"
+          title={busy ? tr("生成中，请先停止生成") : tr("清空当前会话")}
+          aria-label={tr("清空当前会话")}
           disabled={busy}
           onClick={() => void resetSession()}
         >
@@ -606,10 +607,9 @@ export function ChatPage() {
                 <LogoMark tile={false} />
               </div>
             </div>
-            <h2 className="hero-title">有什么可以帮你？</h2>
+            <h2 className="hero-title">{tr("有什么可以帮你？")}</h2>
             <p className="hero-sub">
-              Magic Bot 可以对话、调用工具、检索知识库，并连接你的工作区。试试下面的问题，或直接输入。
-            </p>
+              {tr("Magic Bot 可以对话、调用工具、检索知识库，并连接你的工作区。试试下面的问题，或直接输入。")}</p>
             <div className="chips">
               {SUGGESTIONS.map((s) => {
                 const Icon = s.icon;
@@ -618,10 +618,10 @@ export function ChatPage() {
                     key={s.text}
                     type="button"
                     className="chip"
-                    onClick={() => applySuggestion(s.text)}
+                    onClick={() => applySuggestion(tr(s.text))}
                   >
                     <Icon size={14} />
-                    {s.text}
+                    {tr(s.text)}
                   </button>
                 );
               })}
@@ -650,7 +650,7 @@ export function ChatPage() {
                   {m.images && m.images.length ? (
                     <div className="msg-imgs">
                       {m.images.map((src, j) => (
-                        <img key={j} src={src} alt={`上传图片 ${j + 1}`} />
+                        <img key={j} src={src} alt={tr("上传图片 {n}", { n: j + 1 })} />
                       ))}
                     </div>
                   ) : null}
@@ -660,21 +660,20 @@ export function ChatPage() {
                         <Markdown text={m.content} caret={m.streaming && !!m.content} />
                       ) : null}
                       {m.streaming && !m.content && !m.error ? (
-                        <span className="typing" aria-label="正在生成回复">
+                        <span className="typing" aria-label={tr("正在生成回复")}>
                           <i />
                           <i />
                           <i />
                         </span>
                       ) : null}
-                      {m.aborted ? <div className="msg-note">已停止生成</div> : null}
+                      {m.aborted ? <div className="msg-note">{tr("已停止生成")}</div> : null}
                       {m.error ? (
                         <div className="msg-error" role="alert">
                           <AlertCircle size={14} aria-hidden="true" />
                           <span>{m.error}</span>
                           {isLast && !busy && hasUser ? (
                             <button type="button" className="msg-retry" onClick={regenerate}>
-                              重试
-                            </button>
+                              {tr("重试")}</button>
                           ) : null}
                         </div>
                       ) : null}
@@ -682,17 +681,16 @@ export function ChatPage() {
                         <div className="msg-actions">
                           <button
                             type="button"
-                            title="复制回复内容"
+                            title={tr("复制回复内容")}
                             onClick={() => void copyMessage(i, m.content)}
                           >
                             {copiedIdx === i ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedIdx === i ? "已复制" : "复制"}
+                            {copiedIdx === i ? tr("已复制") : tr("复制")}
                           </button>
                           {isLast && !busy && hasUser ? (
-                            <button type="button" title="重新生成回复" onClick={regenerate}>
+                            <button type="button" title={tr("重新生成回复")} onClick={regenerate}>
                               <RefreshCw size={13} />
-                              重新生成
-                            </button>
+                              {tr("重新生成")}</button>
                           ) : null}
                         </div>
                       ) : null}
@@ -712,11 +710,10 @@ export function ChatPage() {
           type="button"
           className="scroll-bottom"
           onClick={() => scrollToBottom(true)}
-          title="回到最新消息"
+          title={tr("回到最新消息")}
         >
           <ArrowDown size={14} aria-hidden="true" />
-          回到底部
-        </button>
+          {tr("回到底部")}</button>
       ) : null}
 
       <div className="composer-wrap">
@@ -734,8 +731,8 @@ export function ChatPage() {
             <div className="composer-attach">
               {images.map((src, i) => (
                 <div className="thumb" key={i}>
-                  <img src={src} alt={`待发送图片 ${i + 1}`} />
-                  <button type="button" title="移除" onClick={() => removeImage(i)}>
+                  <img src={src} alt={tr("待发送图片 {n}", { n: i + 1 })} />
+                  <button type="button" title={tr("移除")} onClick={() => removeImage(i)}>
                     ×
                   </button>
                 </div>
@@ -750,10 +747,10 @@ export function ChatPage() {
             rows={1}
             placeholder={
               transcribing
-                ? "正在识别语音…"
+                ? tr("正在识别语音…")
                 : busy
-                  ? "正在生成回复，可随时点击停止…"
-                  : "输入消息，或描述你想完成的任务…"
+                  ? tr("正在生成回复，可随时点击停止…")
+                  : tr("输入消息，或描述你想完成的任务…")
             }
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -764,8 +761,8 @@ export function ChatPage() {
             <button
               type="button"
               className="icon-btn"
-              title="添加图片（最多 4 张）"
-              aria-label="添加图片"
+              title={tr("添加图片（最多 4 张）")}
+              aria-label={tr("添加图片")}
               onClick={() => fileRef.current?.click()}
               disabled={busy}
             >
@@ -774,8 +771,8 @@ export function ChatPage() {
             <button
               type="button"
               className={"icon-btn" + (recording ? " rec" : "")}
-              title={recording ? "停止录音" : "语音输入"}
-              aria-label={recording ? "停止录音" : "语音输入"}
+              title={recording ? tr("停止录音") : tr("语音输入")}
+              aria-label={recording ? tr("停止录音") : tr("语音输入")}
               onClick={() => void toggleRecording()}
               disabled={transcribing || busy}
             >
@@ -783,13 +780,11 @@ export function ChatPage() {
             </button>
             {transcribing ? (
               <span className="muted" style={{ fontSize: 12 }}>
-                识别中…
-              </span>
+                {tr("识别中…")}</span>
             ) : null}
             {recording ? (
               <span className="muted" style={{ fontSize: 12 }}>
-                录音中…
-              </span>
+                {tr("录音中…")}</span>
             ) : null}
             <span className="spacer" />
             {busy ? (
@@ -797,8 +792,8 @@ export function ChatPage() {
                 className="send-btn stop"
                 type="button"
                 id="chatSend"
-                title="停止生成"
-                aria-label="停止生成"
+                title={tr("停止生成")}
+                aria-label={tr("停止生成")}
                 onClick={stop}
               >
                 <Square size={13} fill="currentColor" />
@@ -808,8 +803,8 @@ export function ChatPage() {
                 className="send-btn"
                 type="submit"
                 id="chatSend"
-                title={canSend ? "发送（Enter）" : "输入消息后发送"}
-                aria-label="发送"
+                title={canSend ? tr("发送（Enter）") : tr("输入消息后发送")}
+                aria-label={tr("发送")}
                 disabled={!canSend}
               >
                 <ArrowUp size={17} />
@@ -818,8 +813,7 @@ export function ChatPage() {
           </div>
         </form>
         <div className="composer-hint">
-          Enter 发送 · Shift+Enter 换行 · Ctrl+K 命令面板 · 支持图片与语音输入
-        </div>
+          {tr("Enter 发送 · Shift+Enter 换行 · Ctrl+K 命令面板 · 支持图片与语音输入")}</div>
       </div>
     </div>
   );

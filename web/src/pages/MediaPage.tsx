@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import { api, postBlob, uploadForm } from "../api";
@@ -34,7 +35,7 @@ export function MediaPage() {
 
   async function generateImage() {
     if (!imagePrompt.trim()) {
-      toast("请输入图片描述", true);
+      toast(tr("请输入图片描述"), true);
       return;
     }
     setImageBusy(true);
@@ -44,9 +45,9 @@ export function MediaPage() {
         body: { prompt: imagePrompt.trim(), size: imageSize, ...(bot ? { bot } : {}) },
       });
       setImageUrl(data.data_url || "");
-      toast("图片已生成");
+      toast(tr("图片已生成"));
     } catch (e) {
-      toast("生成失败：" + mediaErr(e), true);
+      toast(tr("生成失败：{error}", { error: mediaErr(e) }), true);
     } finally {
       setImageBusy(false);
     }
@@ -54,7 +55,7 @@ export function MediaPage() {
 
   async function synthesize() {
     if (!ttsText.trim()) {
-      toast("请输入要合成的文字", true);
+      toast(tr("请输入要合成的文字"), true);
       return;
     }
     setTtsBusy(true);
@@ -65,9 +66,9 @@ export function MediaPage() {
         ...(bot ? { bot } : {}),
       });
       setTtsUrl(URL.createObjectURL(blob));
-      toast("语音已合成");
+      toast(tr("语音已合成"));
     } catch (e) {
-      toast("合成失败：" + mediaErr(e), true);
+      toast(tr("合成失败：{error}", { error: mediaErr(e) }), true);
     } finally {
       setTtsBusy(false);
     }
@@ -75,7 +76,7 @@ export function MediaPage() {
 
   async function transcribe() {
     if (!audioFile) {
-      toast("请选择音频文件", true);
+      toast(tr("请选择音频文件"), true);
       return;
     }
     setTranscribing(true);
@@ -85,9 +86,9 @@ export function MediaPage() {
       fd.append("file", audioFile, audioFile.name);
       const data = await uploadForm<{ text?: string }>("/api/media/transcribe", fd);
       setTranscript(data.text || "");
-      toast("转写完成");
+      toast(tr("转写完成"));
     } catch (e) {
-      toast("转写失败：" + mediaErr(e), true);
+      toast(tr("转写失败：{error}", { error: mediaErr(e) }), true);
     } finally {
       setTranscribing(false);
     }
@@ -95,11 +96,11 @@ export function MediaPage() {
 
   async function parseDoc() {
     if (!docFile) {
-      toast("请选择文档文件", true);
+      toast(tr("请选择文档文件"), true);
       return;
     }
     if (docFile.size > 12 * 1024 * 1024) {
-      toast("文件过大（上限约 12 MB）", true);
+      toast(tr("文件过大（上限约 12 MB）"), true);
       return;
     }
     setParsing(true);
@@ -112,9 +113,9 @@ export function MediaPage() {
         body: { filename: docFile.name, content_base64: base64, ...(bot ? { bot } : {}) },
       });
       setDocText(data.text || "");
-      toast("文档解析完成");
+      toast(tr("文档解析完成"));
     } catch (e) {
-      toast("解析失败：" + mediaErr(e), true);
+      toast(tr("解析失败：{error}", { error: mediaErr(e) }), true);
     } finally {
       setParsing(false);
     }
@@ -134,13 +135,13 @@ export function MediaPage() {
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="inline-form" style={{ margin: 0, alignItems: "flex-end" }}>
           <div className="field small">
-            <label>目标机器人（影响使用的媒体模型与工作区）</label>
+            <label>{tr("目标机器人（影响使用的媒体模型与工作区）")}</label>
             <select value={bot} onChange={(e) => setBot(e.target.value)}>
-              <option value="">默认机器人</option>
+              <option value="">{tr("默认机器人")}</option>
               {bots.map((b) => (
                 <option key={b.name} value={b.name}>
                   {b.name}
-                  {b.default ? "（默认）" : ""}
+                  {b.default ? tr("（默认）") : ""}
                 </option>
               ))}
             </select>
@@ -149,19 +150,19 @@ export function MediaPage() {
       </div>
       <div className="panel">
         <div className="panel-head">
-          <h2>图片生成</h2>
+          <h2>{tr("图片生成")}</h2>
         </div>
         <div className="inline-form">
           <div className="field" style={{ flex: 1 }}>
-            <label>图片描述</label>
+            <label>{tr("图片描述")}</label>
             <input
               value={imagePrompt}
-              placeholder="描述你想要的画面，越具体越好"
+              placeholder={tr("描述你想要的画面，越具体越好")}
               onChange={(e) => setImagePrompt(e.target.value)}
             />
           </div>
           <div className="field small">
-            <label>尺寸</label>
+            <label>{tr("尺寸")}</label>
             <select value={imageSize} onChange={(e) => setImageSize(e.target.value)}>
               <option value="1024x1024">1024x1024</option>
               <option value="1792x1024">1792x1024</option>
@@ -170,15 +171,14 @@ export function MediaPage() {
             </select>
           </div>
           <button type="button" className="btn" disabled={imageBusy} onClick={() => void generateImage()}>
-            {imageBusy ? "生成中…" : "生成图片"}
+            {imageBusy ? tr("生成中…") : tr("生成图片")}
           </button>
         </div>
         {imageUrl ? (
           <div className="media-result">
-            <img src={imageUrl} alt="生成的图片" />
+            <img src={imageUrl} alt={tr("生成的图片")} />
             <a className="btn ghost sm" href={imageUrl} download="generated.png">
-              下载图片
-            </a>
+              {tr("下载图片")}</a>
           </div>
         ) : null}
       </div>
@@ -186,19 +186,19 @@ export function MediaPage() {
       <div className="two-col" style={{ marginTop: 16 }}>
         <div className="panel">
           <div className="panel-head">
-            <h2>语音合成（TTS）</h2>
+            <h2>{tr("语音合成（TTS）")}</h2>
           </div>
           <div className="field">
-            <label>文字内容</label>
+            <label>{tr("文字内容")}</label>
             <textarea
               rows={4}
               value={ttsText}
-              placeholder="输入要朗读的文字…"
+              placeholder={tr("输入要朗读的文字…")}
               onChange={(e) => setTtsText(e.target.value)}
             />
           </div>
           <div className="field">
-            <label>音色（可选，留空使用默认）</label>
+            <label>{tr("音色（可选，留空使用默认）")}</label>
             <input
               value={ttsVoice}
               placeholder="alloy / nova / onyx…"
@@ -206,25 +206,23 @@ export function MediaPage() {
             />
           </div>
           <button type="button" className="btn" disabled={ttsBusy} onClick={() => void synthesize()}>
-            {ttsBusy ? "合成中…" : "合成语音"}
+            {ttsBusy ? tr("合成中…") : tr("合成语音")}
           </button>
           {ttsUrl ? (
             <div className="media-result">
               <audio controls src={ttsUrl} />
               <a className="btn ghost sm" href={ttsUrl} download="speech.mp3">
-                下载音频
-              </a>
+                {tr("下载音频")}</a>
             </div>
           ) : null}
         </div>
 
         <div className="panel">
           <div className="panel-head">
-            <h2>语音转写（STT）</h2>
+            <h2>{tr("语音转写（STT）")}</h2>
           </div>
           <p className="panel-sub">
-            选择音频文件（mp3 / wav / ogg / m4a / webm 等，上限 16 MiB），由服务端 stt_model 转写为文字。
-          </p>
+            {tr("选择音频文件（mp3 / wav / ogg / m4a / webm 等，上限 16 MiB），由服务端 stt_model 转写为文字。")}</p>
           <div className="file-row">
             <input type="file" accept="audio/*" onChange={onAudioPick} />
           </div>
@@ -234,7 +232,7 @@ export function MediaPage() {
             disabled={transcribing || !audioFile}
             onClick={() => void transcribe()}
           >
-            {transcribing ? "转写中…" : "开始转写"}
+            {transcribing ? tr("转写中…") : tr("开始转写")}
           </button>
           {transcript ? (
             <div className="media-result">
@@ -246,11 +244,10 @@ export function MediaPage() {
 
       <div className="panel" style={{ marginTop: 16 }}>
         <div className="panel-head">
-          <h2>文档解析</h2>
+          <h2>{tr("文档解析")}</h2>
         </div>
         <p className="panel-sub">
-          支持 txt / md / csv / html / json / docx / xlsx / pptx / pdf，提取纯文本供查看或复制。
-        </p>
+          {tr("支持 txt / md / csv / html / json / docx / xlsx / pptx / pdf，提取纯文本供查看或复制。")}</p>
         <div className="file-row">
           <input
             type="file"
@@ -258,7 +255,7 @@ export function MediaPage() {
             onChange={onDocPick}
           />
           <button type="button" className="btn" disabled={parsing || !docFile} onClick={() => void parseDoc()}>
-            {parsing ? "解析中…" : "解析文档"}
+            {parsing ? tr("解析中…") : tr("解析文档")}
           </button>
         </div>
         {docText ? (

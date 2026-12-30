@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
@@ -50,7 +51,7 @@ export function RoutinesPage() {
       const data = await api<{ routines?: Routine[] }>("/api/routines");
       setList(data.routines || []);
     } catch (e) {
-      toast("加载失败：" + errMsg(e), true);
+      toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setLoading(false);
     }
@@ -76,7 +77,7 @@ export function RoutinesPage() {
         if (alive) setRuns(d.runs || []);
       })
       .catch((e) => {
-        if (alive) toast("无法加载运行记录：" + errMsg(e), true);
+        if (alive) toast(tr("无法加载运行记录：{error}", { error: errMsg(e) }), true);
       });
     return () => {
       alive = false;
@@ -98,7 +99,7 @@ export function RoutinesPage() {
           prompt,
         },
       });
-      toast("已创建");
+      toast(tr("已创建"));
       setName("");
       setCron("");
       setEvent("");
@@ -108,7 +109,7 @@ export function RoutinesPage() {
       setPrompt("");
       await load();
     } catch (e) {
-      toast("创建失败：" + errMsg(e), true);
+      toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
@@ -120,11 +121,11 @@ export function RoutinesPage() {
         body: {},
       });
       const r = d && d.run;
-      toast("运行完成：" + ((r && r.status) || "ok"));
+      toast(tr("运行完成：{status}", { status: (r && r.status) || "ok" }));
       setRunsFor(rt.id);
       await load();
     } catch (e) {
-      toast("运行失败：" + errMsg(e), true);
+      toast(tr("运行失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setRunningId("");
     }
@@ -137,30 +138,30 @@ export function RoutinesPage() {
         method: "POST",
         body: {},
       });
-      toast(action === "pause" ? "已暂停" : "已恢复");
+      toast(action === "pause" ? tr("已暂停") : tr("已恢复"));
       await load();
     } catch (e) {
-      toast("操作失败：" + errMsg(e), true);
+      toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
   async function remove(rt: Routine) {
     if (
       !(await confirmDialog({
-        title: "删除例行任务",
-        message: "删除这个例行任务？",
-        confirmText: "删除",
+        title: tr("删除例行任务"),
+        message: tr("删除这个例行任务？"),
+        confirmText: tr("删除"),
         danger: true,
       }))
     )
       return;
     try {
       await api("/api/routines/" + encodeURIComponent(rt.id), { method: "DELETE" });
-      toast("已删除");
+      toast(tr("已删除"));
       if (runsFor === rt.id) setRunsFor("");
       await load();
     } catch (e) {
-      toast("删除失败：" + errMsg(e), true);
+      toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
@@ -168,20 +169,19 @@ export function RoutinesPage() {
     <>
       <div className="panel">
         <div className="panel-head">
-          <h2>例行任务（Routines）</h2>
-          <span className="muted">{fmtNum(list.length)} 个</span>
+          <h2>{tr("例行任务（Routines）")}</h2>
+          <span className="muted">{tr("{n} 个", { n: fmtNum(list.length) })}</span>
         </div>
         <p className="panel-sub">
-          按 cron 定时或外部事件（POST /api/events/&lt;name&gt;）触发机器人执行 prompt，并可把结果发送回指定渠道。prompt
-          可用 {"{{event}}"} 与 {"{{payload}}"} 占位符。
+          {tr("按 cron 定时或外部事件（POST /api/events/<name>）触发机器人执行 prompt，并可把结果发送回指定渠道。prompt 可用 {{event}} 与 {{payload}} 占位符。")}
         </p>
         <div className="inline-form">
           <div className="field small">
-            <label>名称</label>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="每日简报" />
+            <label>{tr("名称")}</label>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("每日简报")} />
           </div>
           <div className="field small">
-            <label>机器人</label>
+            <label>{tr("机器人")}</label>
             <select value={bot} onChange={(e) => setBot(e.target.value)}>
               {bots.map((b) => (
                 <option key={b.name} value={b.name}>
@@ -195,11 +195,11 @@ export function RoutinesPage() {
             <input value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * 1-5" />
           </div>
           <div className="field small">
-            <label>事件（可选）</label>
+            <label>{tr("事件（可选）")}</label>
             <input value={event} onChange={(e) => setEvent(e.target.value)} placeholder="github.push" />
           </div>
           <div className="field small">
-            <label>投递平台（可选）</label>
+            <label>{tr("投递平台（可选）")}</label>
             <input
               value={platform}
               onChange={(e) => setPlatform(e.target.value)}
@@ -207,43 +207,41 @@ export function RoutinesPage() {
             />
           </div>
           <div className="field small">
-            <label>频道 / 会话 ID</label>
+            <label>{tr("频道 / 会话 ID")}</label>
             <input
               value={channelID}
               onChange={(e) => setChannelID(e.target.value)}
-              placeholder="投递目标"
+              placeholder={tr("投递目标")}
             />
           </div>
           <label className="check-label">
             <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
-            仅试运行（不投递）
-          </label>
+            {tr("仅试运行（不投递）")}</label>
           <div className="field" style={{ flexBasis: "100%" }}>
             <label>Prompt</label>
             <textarea
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="总结 {{event}}：{{payload}}"
+              placeholder={tr("总结 {{event}}：{{payload}}")}
             />
           </div>
           <button type="button" className="btn" onClick={() => void create()}>
-            创建例行任务
-          </button>
+            {tr("创建例行任务")}</button>
         </div>
         {loading ? (
-          <div className="loading">加载中…</div>
+          <div className="loading">{tr("加载中…")}</div>
         ) : list.length ? (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>名称</th>
-                  <th>机器人</th>
-                  <th>触发</th>
-                  <th>投递</th>
-                  <th>下次运行</th>
-                  <th>状态</th>
-                  <th>操作</th>
+                  <th>{tr("名称")}</th>
+                  <th>{tr("机器人")}</th>
+                  <th>{tr("触发")}</th>
+                  <th>{tr("投递")}</th>
+                  <th>{tr("下次运行")}</th>
+                  <th>{tr("状态")}</th>
+                  <th>{tr("操作")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -264,7 +262,7 @@ export function RoutinesPage() {
                       <td className="nowrap">{r.next_run_at ? fmtTime(r.next_run_at) : "—"}</td>
                       <td>
                         <span className={"badge " + (r.enabled ? "ok" : "")}>
-                          {r.enabled ? "运行中" : "已暂停"}
+                          {r.enabled ? tr("运行中") : tr("已暂停")}
                         </span>
                       </td>
                       <td className="nowrap">
@@ -274,29 +272,28 @@ export function RoutinesPage() {
                           disabled={runningId === r.id}
                           onClick={() => void runNow(r)}
                         >
-                          {runningId === r.id ? "运行中…" : "立即运行"}
+                          {runningId === r.id ? tr("运行中…") : tr("立即运行")}
                         </button>{" "}
                         <button
                           type="button"
                           className="btn ghost sm"
                           onClick={() => setRunsFor(runsFor === r.id ? "" : r.id)}
                         >
-                          {runsFor === r.id ? "收起记录" : "运行记录"}
+                          {runsFor === r.id ? tr("收起记录") : tr("运行记录")}
                         </button>{" "}
                         <button
                           type="button"
                           className="btn ghost sm"
                           onClick={() => void toggle(r)}
                         >
-                          {r.enabled ? "暂停" : "恢复"}
+                          {r.enabled ? tr("暂停") : tr("恢复")}
                         </button>{" "}
                         <button
                           type="button"
                           className="btn danger sm"
                           onClick={() => void remove(r)}
                         >
-                          删除
-                        </button>
+                          {tr("删除")}</button>
                       </td>
                     </tr>
                   );
@@ -305,14 +302,14 @@ export function RoutinesPage() {
             </table>
           </div>
         ) : (
-          <div className="empty">暂无例行任务</div>
+          <div className="empty">{tr("暂无例行任务")}</div>
         )}
       </div>
 
       {runsFor ? (
         <div className="panel">
           <div className="panel-head">
-            <h2>运行记录</h2>
+            <h2>{tr("运行记录")}</h2>
             <span className="mono muted">{runsFor}</span>
           </div>
           {runs.length ? (
@@ -320,11 +317,11 @@ export function RoutinesPage() {
               <table>
                 <thead>
                   <tr>
-                    <th>时间</th>
-                    <th>触发</th>
-                    <th>状态</th>
-                    <th>耗时</th>
-                    <th>输出</th>
+                    <th>{tr("时间")}</th>
+                    <th>{tr("触发")}</th>
+                    <th>{tr("状态")}</th>
+                    <th>{tr("耗时")}</th>
+                    <th>{tr("输出")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -351,7 +348,7 @@ export function RoutinesPage() {
               </table>
             </div>
           ) : (
-            <div className="empty">暂无运行记录</div>
+            <div className="empty">{tr("暂无运行记录")}</div>
           )}
         </div>
       ) : null}

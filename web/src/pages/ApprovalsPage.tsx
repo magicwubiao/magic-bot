@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
@@ -25,7 +26,7 @@ export function ApprovalsPage() {
       const data = await api<{ approvals?: Approval[] }>("/api/approvals?limit=100");
       setList(data.approvals || []);
     } catch (e) {
-      toast("加载失败：" + errMsg(e), true);
+      toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setLoading(false);
     }
@@ -44,10 +45,10 @@ export function ApprovalsPage() {
         method: "POST",
         body: { approve, reason: approve ? "approved in console" : "rejected in console" },
       });
-      toast(approve ? "已通过" : "已拒绝");
+      toast(approve ? tr("已通过") : tr("已拒绝"));
       await load();
     } catch (e) {
-      toast("操作失败：" + errMsg(e), true);
+      toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setResolving("");
     }
@@ -56,27 +57,25 @@ export function ApprovalsPage() {
   return (
     <div className="panel">
       <div className="panel-head">
-        <h2>人工审批</h2>
+        <h2>{tr("人工审批")}</h2>
         <button type="button" className="btn ghost sm" onClick={() => void load()}>
-          刷新
-        </button>
+          {tr("刷新")}</button>
       </div>
       <p className="panel-sub">
-        命中 ask_first 策略的高风险工具调用（如 shell_exec、workspace_delete、email_send）会暂停等待人工裁决；超时或拒绝则不会执行。列表每 6 秒自动刷新。
-      </p>
+        {tr("命中 ask_first 策略的高风险工具调用（如 shell_exec、workspace_delete、email_send）会暂停等待人工裁决；超时或拒绝则不会执行。列表每 6 秒自动刷新。")}</p>
       {loading ? (
-        <div className="loading">加载中…</div>
+        <div className="loading">{tr("加载中…")}</div>
       ) : list.length ? (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>时间</th>
-                <th>机器人</th>
-                <th>工具</th>
-                <th>参数</th>
-                <th>状态</th>
-                <th>操作</th>
+                <th>{tr("时间")}</th>
+                <th>{tr("机器人")}</th>
+                <th>{tr("工具")}</th>
+                <th>{tr("参数")}</th>
+                <th>{tr("状态")}</th>
+                <th>{tr("操作")}</th>
               </tr>
             </thead>
             <tbody>
@@ -104,16 +103,14 @@ export function ApprovalsPage() {
                             disabled={resolving === a.id}
                             onClick={() => void resolve(a, true)}
                           >
-                            通过
-                          </button>{" "}
+                            {tr("通过")}</button>{" "}
                           <button
                             type="button"
                             className="btn danger sm"
                             disabled={resolving === a.id}
                             onClick={() => void resolve(a, false)}
                           >
-                            拒绝
-                          </button>
+                            {tr("拒绝")}</button>
                         </>
                       ) : (
                         <span className="muted">
@@ -129,7 +126,7 @@ export function ApprovalsPage() {
           </table>
         </div>
       ) : (
-        <div className="empty">暂无审批请求</div>
+        <div className="empty">{tr("暂无审批请求")}</div>
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import { t as tr } from "./i18n";
 export class ApiError extends Error {
   status: number;
 
@@ -21,21 +22,21 @@ async function parseBody(res: Response): Promise<any> {
 function defaultMessage(status: number): string {
   switch (status) {
     case 400:
-      return "请求参数有误，请检查后重试";
+      return tr("请求参数有误，请检查后重试");
     case 401:
-      return "登录已过期，请重新登录";
+      return tr("登录已过期，请重新登录");
     case 403:
-      return "没有权限执行此操作";
+      return tr("没有权限执行此操作");
     case 404:
-      return "请求的资源不存在";
+      return tr("请求的资源不存在");
     case 409:
-      return "操作冲突，请刷新后重试";
+      return tr("操作冲突，请刷新后重试");
     case 413:
-      return "提交的内容过大";
+      return tr("提交的内容过大");
     case 429:
-      return "请求过于频繁，请稍后再试";
+      return tr("请求过于频繁，请稍后再试");
     default:
-      return status >= 500 ? "服务暂时不可用，请稍后重试" : "请求失败（HTTP " + status + "）";
+      return status >= 500 ? tr("服务暂时不可用，请稍后重试") : tr("请求失败（HTTP {status}）", { status: status });
   }
 }
 
@@ -63,7 +64,7 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   } catch (e) {
     // Preserve aborts (callers such as chat streaming handle them explicitly).
     if (e instanceof DOMException && e.name === "AbortError") throw e;
-    throw new ApiError("无法连接服务器，请检查网络或确认服务正在运行", 0);
+    throw new ApiError(tr("无法连接服务器，请检查网络或确认服务正在运行"), 0);
   }
   if (res.status === 401) notifyUnauthorized(path);
   return res;

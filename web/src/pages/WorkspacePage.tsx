@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
@@ -56,7 +57,7 @@ export function WorkspacePage() {
         );
         setEntries(data.entries || []);
       } catch (e) {
-        toast("加载目录失败：" + errMsg(e), true);
+        toast(tr("加载目录失败：{error}", { error: errMsg(e) }), true);
         setEntries([]);
       } finally {
         setBusy(false);
@@ -80,7 +81,7 @@ export function WorkspacePage() {
       })
       .catch((e) => {
         if (!alive) return;
-        toast("加载工作区列表失败：" + errMsg(e), true);
+        toast(tr("加载工作区列表失败：{error}", { error: errMsg(e) }), true);
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -116,18 +117,18 @@ export function WorkspacePage() {
       setIsNew(false);
       setContent(text);
     } catch (err) {
-      toast("打开文件失败：" + errMsg(err), true);
+      toast(tr("打开文件失败：{error}", { error: errMsg(err) }), true);
     }
   }
 
   async function startNew() {
     const rel = await promptDialog({
-      title: "新建文件",
-      message: "新文件名（可含子目录，例如 notes/todo.md）：",
-      label: "文件路径",
+      title: tr("新建文件"),
+      message: tr("新文件名（可含子目录，例如 notes/todo.md）："),
+      label: tr("文件路径"),
       defaultValue: "",
       placeholder: "notes/todo.md",
-      confirmText: "新建",
+      confirmText: tr("新建"),
       required: true,
     });
     if (rel === null) return;
@@ -154,23 +155,23 @@ export function WorkspacePage() {
           body: { content },
         });
       }
-      toast("已保存 " + editingPath);
+      toast(tr("已保存 {editingPath}", { editingPath: editingPath }));
       setIsNew(false);
       await loadDir(bot, path);
     } catch (e) {
-      toast("保存失败：" + errMsg(e), true);
+      toast(tr("保存失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setSaving(false);
     }
   }
 
   async function removeEntry(e: Entry) {
-    const tip = e.dir ? "删除目录 " + e.path + " 及其中所有文件？" : "删除文件 " + e.path + "？";
+    const tip = e.dir ? tr("删除目录 {path} 及其中所有文件？", { path: e.path }) : tr("删除文件 {path}？", { path: e.path });
     if (
       !(await confirmDialog({
-        title: e.dir ? "删除目录" : "删除文件",
+        title: e.dir ? tr("删除目录") : tr("删除文件"),
         message: tip,
-        confirmText: "删除",
+        confirmText: tr("删除"),
         danger: true,
       }))
     )
@@ -184,13 +185,13 @@ export function WorkspacePage() {
           (e.dir ? "?recursive=1" : ""),
         { method: "DELETE" },
       );
-      toast("已删除");
+      toast(tr("已删除"));
       if (editingPath === e.path) {
         setEditingPath(null);
       }
       await loadDir(bot, path);
     } catch (err) {
-      toast("删除失败：" + errMsg(err), true);
+      toast(tr("删除失败：{error}", { error: errMsg(err) }), true);
     }
   }
 
@@ -200,22 +201,22 @@ export function WorkspacePage() {
     window.open(url, "_blank", "noopener");
   }
 
-  if (loading) return <div className="loading">加载中…</div>;
+  if (loading) return <div className="loading">{tr("加载中…")}</div>;
 
   return (
     <>
       <div className="panel">
         <div className="panel-head">
-          <h2>工作区文件</h2>
-          <span className="muted">每个机器人独立持久化目录</span>
+          <h2>{tr("工作区文件")}</h2>
+          <span className="muted">{tr("每个机器人独立持久化目录")}</span>
         </div>
         {spaces.length === 0 ? (
-          <div className="empty">还没有可用的工作区（请先在配置中启用机器人）</div>
+          <div className="empty">{tr("还没有可用的工作区（请先在配置中启用机器人）")}</div>
         ) : (
           <>
             <div className="inline-form" style={{ alignItems: "flex-end" }}>
               <div className="field small">
-                <label>机器人</label>
+                <label>{tr("机器人")}</label>
                 <select
                   value={bot}
                   onChange={(e) => {
@@ -227,13 +228,13 @@ export function WorkspacePage() {
                   {spaces.map((w) => (
                     <option key={w.bot} value={w.bot}>
                       {w.bot}
-                      {w.default ? "（默认）" : ""}
+                      {w.default ? tr("（默认）") : ""}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="field" style={{ flex: 1 }}>
-                <label>当前目录</label>
+                <label>{tr("当前目录")}</label>
                 <input value={"/" + path} readOnly className="mono" />
               </div>
               <button
@@ -242,27 +243,24 @@ export function WorkspacePage() {
                 disabled={!path}
                 onClick={() => setPath(parentOf(path))}
               >
-                上级目录
-              </button>
+                {tr("上级目录")}</button>
               <button type="button" className="btn ghost" disabled={busy} onClick={() => void loadDir(bot, path)}>
-                刷新
-              </button>
+                {tr("刷新")}</button>
               <button type="button" className="btn" onClick={() => void startNew()}>
-                新建文件
-              </button>
+                {tr("新建文件")}</button>
             </div>
             {busy ? (
-              <div className="loading">读取中…</div>
+              <div className="loading">{tr("读取中…")}</div>
             ) : entries.length ? (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>名称</th>
-                      <th>类型</th>
-                      <th>大小</th>
-                      <th>修改时间</th>
-                      <th>操作</th>
+                      <th>{tr("名称")}</th>
+                      <th>{tr("类型")}</th>
+                      <th>{tr("大小")}</th>
+                      <th>{tr("修改时间")}</th>
+                      <th>{tr("操作")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -279,18 +277,16 @@ export function WorkspacePage() {
                             </button>
                           )}
                         </td>
-                        <td>{e.dir ? "目录" : "文件"}</td>
+                        <td>{e.dir ? tr("目录") : tr("文件")}</td>
                         <td>{e.dir ? "—" : fmtBytes(e.size)}</td>
                         <td>{fmtTime(e.modified)}</td>
                         <td className="nowrap">
                           {!e.dir ? (
                             <button type="button" className="btn ghost sm" onClick={() => download(e)}>
-                              下载
-                            </button>
+                              {tr("下载")}</button>
                           ) : null}{" "}
                           <button type="button" className="btn danger sm" onClick={() => void removeEntry(e)}>
-                            删除
-                          </button>
+                            {tr("删除")}</button>
                         </td>
                       </tr>
                     ))}
@@ -298,7 +294,7 @@ export function WorkspacePage() {
                 </table>
               </div>
             ) : (
-              <div className="empty">目录为空</div>
+              <div className="empty">{tr("目录为空")}</div>
             )}
           </>
         )}
@@ -307,13 +303,12 @@ export function WorkspacePage() {
       {editingPath !== null ? (
         <div className="panel" style={{ marginTop: 16 }}>
           <div className="panel-head">
-            <h2>{isNew ? "新建文件" : "编辑文件"}：{editingPath}</h2>
+            <h2>{tr(isNew ? "新建文件：{path}" : "编辑文件：{path}", { path: editingPath })}</h2>
             <button type="button" className="btn ghost sm" onClick={() => setEditingPath(null)}>
-              关闭
-            </button>
+              {tr("关闭")}</button>
           </div>
           <div className="field">
-            <label>内容（文本，最大 2 MB）</label>
+            <label>{tr("内容（文本，最大 2 MB）")}</label>
             <textarea
               rows={16}
               value={content}
@@ -322,7 +317,7 @@ export function WorkspacePage() {
             />
           </div>
           <button type="button" className="btn" disabled={saving} onClick={() => void save()}>
-            {saving ? "保存中…" : "保存"}
+            {saving ? tr("保存中…") : tr("保存")}
           </button>
         </div>
       ) : null}

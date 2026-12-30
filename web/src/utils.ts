@@ -1,5 +1,11 @@
+import { getLang, t as tr } from "./i18n";
+
+function locale(): string {
+  return getLang() === "zh" ? "zh-CN" : "en-US";
+}
+
 export function fmtNum(n: unknown): string {
-  return Number(n || 0).toLocaleString("zh-CN");
+  return Number(n || 0).toLocaleString(locale());
 }
 
 export function fmtUSD(usd: unknown): string {
@@ -17,7 +23,12 @@ export function fmtTime(iso?: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "—";
-  return d.toLocaleString("zh-CN", { hour12: false });
+  return d.toLocaleString(locale(), { hour12: false });
+}
+
+/** Join display names using the locale-appropriate list separator. */
+export function joinNames(list: string[]): string {
+  return list.join(getLang() === "zh" ? "、" : ", ");
 }
 
 export function fmtBytes(n: unknown): string {
@@ -32,12 +43,12 @@ export function fmtRelative(iso?: string | null): string {
   const t = new Date(iso).getTime();
   if (isNaN(t)) return "";
   const diff = Date.now() - t;
-  if (diff < 0) return "刚刚";
-  if (diff < 60_000) return "刚刚";
-  if (diff < 3_600_000) return Math.floor(diff / 60_000) + " 分钟前";
-  if (diff < 86_400_000) return Math.floor(diff / 3_600_000) + " 小时前";
-  if (diff < 7 * 86_400_000) return Math.floor(diff / 86_400_000) + " 天前";
-  return new Date(t).toLocaleDateString("zh-CN");
+  if (diff < 0) return tr("刚刚");
+  if (diff < 60_000) return tr("刚刚");
+  if (diff < 3_600_000) return tr("{n} 分钟前", { n: Math.floor(diff / 60_000) });
+  if (diff < 86_400_000) return tr("{n} 小时前", { n: Math.floor(diff / 3_600_000) });
+  if (diff < 7 * 86_400_000) return tr("{n} 天前", { n: Math.floor(diff / 86_400_000) });
+  return new Date(t).toLocaleDateString(locale());
 }
 
 /** Copy text to clipboard with a legacy fallback for non-secure contexts. */
@@ -69,16 +80,16 @@ export async function copyText(text: string): Promise<boolean> {
 
 export function mediaErr(e: unknown): string {
   if (e instanceof Error && "status" in e && (e as { status?: number }).status === 501) {
-    return "服务端未启用媒体功能（请在配置中设置 stt_model / tts_model / image_model）";
+    return tr("服务端未启用媒体功能（请在配置中设置 stt_model / tts_model / image_model）");
   }
-  return e instanceof Error ? e.message : "请求失败";
+  return e instanceof Error ? e.message : tr("请求失败");
 }
 
 export function readFileAsDataURL(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
     fr.onload = () => resolve(String(fr.result || ""));
-    fr.onerror = () => reject(new Error("读取文件失败"));
+    fr.onerror = () => reject(new Error(tr("读取文件失败")));
     fr.readAsDataURL(file);
   });
 }
@@ -101,7 +112,7 @@ export function imageFileToDataURL(file: File, maxDim = 1280, quality = 0.82): P
             canvas.height = ch;
             const ctx = canvas.getContext("2d");
             if (!ctx) {
-              reject(new Error("无法处理图片"));
+              reject(new Error(tr("无法处理图片")));
               return;
             }
             ctx.fillStyle = "#fff";
@@ -112,7 +123,7 @@ export function imageFileToDataURL(file: File, maxDim = 1280, quality = 0.82): P
             reject(err);
           }
         };
-        img.onerror = () => reject(new Error("不是有效的图片文件"));
+        img.onerror = () => reject(new Error(tr("不是有效的图片文件")));
         img.src = raw;
       }),
   );

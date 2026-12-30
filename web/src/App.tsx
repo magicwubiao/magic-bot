@@ -1,3 +1,4 @@
+import { t as tr, useLang } from "./i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import type { BotInfo, Me } from "./types";
@@ -35,6 +36,8 @@ function viewFromHash(isAdmin: boolean): string {
 }
 
 export function App() {
+  // Re-render the whole console tree whenever the interface language changes.
+  useLang();
   const [me, setMe] = useState<Me | null>(null);
   const [view, setView] = useState<string>("overview");
   const [bots, setBots] = useState<BotInfo[]>([]);
@@ -149,7 +152,7 @@ export function App() {
         open_registration: prev ? prev.open_registration : false,
         version: prev ? prev.version : undefined,
       }));
-      toast("登录已过期，请重新登录", true);
+      toast(tr("登录已过期，请重新登录"), true);
     };
     window.addEventListener("mb:unauthorized", onUnauthorized);
     return () => window.removeEventListener("mb:unauthorized", onUnauthorized);
@@ -204,7 +207,7 @@ export function App() {
   }, [me, user, isAdmin, toast, navigate, bots, loadBots, refreshMe, logout]);
 
   if (!me || !ctxValue) {
-    return <div className="splash">加载中…</div>;
+    return <div className="splash">{tr("加载中…")}</div>;
   }
 
   if (!me.authenticated) {

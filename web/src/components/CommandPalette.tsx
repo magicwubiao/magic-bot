@@ -1,6 +1,7 @@
+import { t as tr, toggleLang, useLang } from "../i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, KeyboardEvent as ReactKeyboardEvent } from "react";
-import { CornerDownLeft, LogOut, MessageSquarePlus, Moon, Search, Sun } from "lucide-react";
+import { CornerDownLeft, Languages, LogOut, MessageSquarePlus, Moon, Search, Sun } from "lucide-react";
 import { GROUP_LABELS, GROUP_ORDER, NAV } from "../nav";
 import type { NavGroup } from "../nav";
 
@@ -35,6 +36,7 @@ export function CommandPalette({
   isAdmin,
   theme,
 }: PaletteProps) {
+  const lang = useLang();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -43,8 +45,8 @@ export function CommandPalette({
   const commands = useMemo<Command[]>(() => {
     const navCommands: Command[] = NAV.filter((n) => !n.adminOnly || isAdmin).map((n) => ({
       id: "nav:" + n.id,
-      label: n.label,
-      group: GROUP_LABELS[n.group as NavGroup] || "页面",
+      label: tr(n.label),
+      group: tr(GROUP_LABELS[n.group as NavGroup] || "页面"),
       icon: n.icon,
       keywords: n.id,
       run: () => onNavigate(n.id),
@@ -52,32 +54,42 @@ export function CommandPalette({
     const actions: Command[] = [
       {
         id: "action:new-chat",
-        label: "新对话",
-        group: "操作",
+        label: tr("新对话"),
+        group: tr("操作"),
         icon: MessageSquarePlus,
         keywords: "new chat 新建 聊天",
-        hint: "清空当前对话并开始新会话",
+        hint: tr("清空当前对话并开始新会话"),
         run: onNewChat,
       },
       {
         id: "action:theme",
-        label: theme === "dark" ? "切换到浅色主题" : "切换到深色主题",
-        group: "操作",
+        label: theme === "dark" ? tr("切换到浅色主题") : tr("切换到深色主题"),
+        group: tr("操作"),
         icon: theme === "dark" ? Sun : Moon,
         keywords: "theme dark light 主题 明暗",
         run: onToggleTheme,
       },
       {
+        id: "action:lang",
+        label: tr("切换语言（中文 / English）"),
+        group: tr("操作"),
+        icon: Languages,
+        keywords: "language lang english chinese 语言 英文 中文",
+        run: () => {
+          toggleLang();
+        },
+      },
+      {
         id: "action:logout",
-        label: "退出登录",
-        group: "操作",
+        label: tr("退出登录"),
+        group: tr("操作"),
         icon: LogOut,
         keywords: "logout sign out 退出",
         run: onLogout,
       },
     ];
     return [...actions, ...navCommands];
-  }, [isAdmin, theme, onNavigate, onNewChat, onToggleTheme, onLogout]);
+  }, [isAdmin, theme, lang, onNavigate, onNewChat, onToggleTheme, onLogout]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -165,23 +177,23 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="palette" role="dialog" aria-modal="true" aria-label="命令面板">
+      <div className="palette" role="dialog" aria-modal="true" aria-label={tr("命令面板")}>
         <div className="palette-input-wrap">
           <Search size={16} aria-hidden="true" />
           <input
             ref={inputRef}
             className="palette-input"
-            placeholder="搜索页面或操作…"
+            placeholder={tr("搜索页面或操作…")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            aria-label="搜索页面或操作"
+            aria-label={tr("搜索页面或操作")}
           />
           <kbd className="palette-kbd">Esc</kbd>
         </div>
         <div className="palette-list" ref={listRef}>
           {flat.length === 0 ? (
-            <div className="palette-empty">没有匹配的结果</div>
+            <div className="palette-empty">{tr("没有匹配的结果")}</div>
           ) : (
             grouped.map((g) => (
               <div key={g.group}>
@@ -218,14 +230,11 @@ export function CommandPalette({
         <div className="palette-foot">
           <span>
             <kbd>↑</kbd>
-            <kbd>↓</kbd> 选择
-          </span>
+            <kbd>↓</kbd> {tr("选择")}</span>
           <span>
-            <kbd>Enter</kbd> 执行
-          </span>
+            <kbd>Enter</kbd> {tr("执行")}</span>
           <span>
-            <kbd>Esc</kbd> 关闭
-          </span>
+            <kbd>Esc</kbd> {tr("关闭")}</span>
         </div>
       </div>
     </div>

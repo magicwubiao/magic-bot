@@ -1,8 +1,9 @@
+import { t as tr } from "../i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell } from "lucide-react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
-import { fmtRelative } from "../utils";
+import { fmtRelative, fmtTime } from "../utils";
 
 interface Notification {
   id: string;
@@ -48,7 +49,7 @@ export function NotificationBell() {
           const n = JSON.parse((ev as MessageEvent).data) as Notification;
           setItems((prev) => [...prev.slice(-99), n]);
           setUnread((u) => u + 1);
-          toast(`${n.title}${n.body ? "：" + n.body : ""}`);
+          toast(n.body ? tr("{title}：{body}", { title: n.title, body: n.body }) : n.title);
         } catch {
           /* ignore malformed event */
         }
@@ -89,7 +90,7 @@ export function NotificationBell() {
       try {
         await api("/api/notifications/read", { method: "POST", body: {} });
       } catch (e) {
-        toast("标记已读失败：" + errMsg(e), true);
+        toast(tr("标记已读失败：{error}", { error: errMsg(e) }), true);
       }
     }
   }
@@ -104,8 +105,8 @@ export function NotificationBell() {
       <button
         type="button"
         className="icon-btn notif-btn"
-        title="通知"
-        aria-label={unread > 0 ? `通知，${unread} 条未读` : "通知"}
+        title={tr("通知")}
+        aria-label={unread > 0 ? tr("通知，{unread} 条未读", { unread: unread }) : tr("通知")}
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => void toggle()}
@@ -114,13 +115,13 @@ export function NotificationBell() {
         {unread > 0 ? <span className="notif-dot">{unread > 99 ? "99+" : unread}</span> : null}
       </button>
       {open ? (
-        <div className="notif-panel" role="menu" aria-label="通知列表">
+        <div className="notif-panel" role="menu" aria-label={tr("通知列表")}>
           <div className="notif-head">
-            <strong>通知</strong>
-            <span className="muted">{items.length ? `${items.length} 条` : ""}</span>
+            <strong>{tr("通知")}</strong>
+            <span className="muted">{items.length ? tr("{n} 条", { n: items.length }) : ""}</span>
           </div>
           {items.length === 0 ? (
-            <div className="notif-empty">暂无通知</div>
+            <div className="notif-empty">{tr("暂无通知")}</div>
           ) : (
             <div className="notif-list">
               {items
@@ -136,7 +137,7 @@ export function NotificationBell() {
                   >
                     <div className="notif-title">{n.title}</div>
                     {n.body ? <div className="notif-body">{n.body}</div> : null}
-                    <div className="notif-time" title={new Date(n.created_at).toLocaleString()}>
+                    <div className="notif-time" title={fmtTime(n.created_at)}>
                       {fmtRelative(n.created_at) || new Date(n.created_at).toLocaleString()}
                     </div>
                   </button>

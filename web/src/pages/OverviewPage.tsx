@@ -1,8 +1,9 @@
+import { t as tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { BarChart } from "../components/Charts";
-import { fmtBytes, fmtNum, fmtUSD } from "../utils";
+import { fmtBytes, fmtNum, fmtUSD, joinNames } from "../utils";
 
 interface UsageSummary {
   totals?: { requests?: number; errors?: number; total_tokens?: number; prompt_tokens?: number; completion_tokens?: number; cost_usd?: number };
@@ -43,8 +44,8 @@ export function OverviewPage() {
     };
   }, [isAdmin]);
 
-  if (error) return <div className="error-box">加载失败：{error}</div>;
-  if (!usage) return <div className="loading">加载中…</div>;
+  if (error) return <div className="error-box">{tr("加载失败：{error}", { error })}</div>;
+  if (!usage) return <div className="loading">{tr("加载中…")}</div>;
 
   const totals = usage.totals || {};
   const daily = usage.daily || [];
@@ -57,39 +58,42 @@ export function OverviewPage() {
     <>
       <div className="cards">
         <div className="card">
-          <div className="k">机器人</div>
+          <div className="k">{tr("机器人")}</div>
           <div className="v">{fmtNum(bots.length)}</div>
-          <div className="sub">{bots.map((b) => b.name).join("、") || "未配置"}</div>
+          <div className="sub">{joinNames(bots.map((b) => b.name)) || tr("未配置")}</div>
         </div>
         <div className="card">
-          <div className="k">近 7 天请求</div>
+          <div className="k">{tr("近 7 天请求")}</div>
           <div className="v">{fmtNum(totals.requests)}</div>
-          <div className="sub">错误 {fmtNum(totals.errors)}</div>
+          <div className="sub">{tr("错误 {n}", { n: fmtNum(totals.errors) })}</div>
         </div>
         <div className="card">
-          <div className="k">近 7 天 Tokens</div>
+          <div className="k">{tr("近 7 天 Tokens")}</div>
           <div className="v">{fmtNum(totals.total_tokens)}</div>
           <div className="sub">
-            输入 {fmtNum(totals.prompt_tokens)} / 输出 {fmtNum(totals.completion_tokens)}
+            {tr("输入 {input} / 输出 {output}", {
+              input: fmtNum(totals.prompt_tokens),
+              output: fmtNum(totals.completion_tokens),
+            })}
           </div>
         </div>
         <div className="card">
-          <div className="k">近 7 天费用</div>
+          <div className="k">{tr("近 7 天费用")}</div>
           <div className="v">{fmtUSD(totals.cost_usd)}</div>
-          <div className="sub">按配置单价估算</div>
+          <div className="sub">{tr("按配置单价估算")}</div>
         </div>
         {isAdmin ? (
           <div className="card">
-            <div className="k">注册用户</div>
+            <div className="k">{tr("注册用户")}</div>
             <div className="v">{fmtNum(users.length)}</div>
-            <div className="sub">管理员 {adminCount} 人</div>
+            <div className="sub">{tr("管理员 {n} 人", { n: adminCount })}</div>
           </div>
         ) : null}
         <div className="card">
-          <div className="k">当月已用 Tokens</div>
+          <div className="k">{tr("当月已用 Tokens")}</div>
           <div className="v">{fmtNum(monthTokens)}</div>
           <div className="sub">
-            {quota > 0 ? `配额 ${fmtNum(quota)}（${pct}%）` : isAdmin ? "全部用户汇总" : "未设置配额上限"}
+            {quota > 0 ? tr("配额 {quota}（{pct}%）", { quota: fmtNum(quota), pct }) : isAdmin ? tr("全部用户汇总") : tr("未设置配额上限")}
           </div>
         </div>
       </div>
@@ -97,7 +101,7 @@ export function OverviewPage() {
       {quota > 0 ? (
         <div className="panel" style={{ marginBottom: 16 }}>
           <div className="panel-head" style={{ marginBottom: 4 }}>
-            <h2>当月配额使用</h2>
+            <h2>{tr("当月配额使用")}</h2>
             <span className="muted">
               {fmtNum(monthTokens)} / {fmtNum(quota)} tokens
             </span>
@@ -110,25 +114,25 @@ export function OverviewPage() {
 
       <div className="panel">
         <div className="panel-head">
-          <h2>近 7 天 Token 消耗</h2>
-          <span className="muted">按 UTC 日期统计</span>
+          <h2>{tr("近 7 天 Token 消耗")}</h2>
+          <span className="muted">{tr("按 UTC 日期统计")}</span>
         </div>
-        <BarChart daily={daily} field="total_tokens" label="Token 消耗" />
+        <BarChart daily={daily} field="total_tokens" label={tr("Token 消耗")} />
       </div>
 
       <div className="panel">
         <div className="panel-head">
-          <h2>机器人列表</h2>
+          <h2>{tr("机器人列表")}</h2>
         </div>
         {bots.length ? (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>名称</th>
-                  <th>模型</th>
-                  <th>工具</th>
-                  <th>默认</th>
+                  <th>{tr("名称")}</th>
+                  <th>{tr("模型")}</th>
+                  <th>{tr("工具")}</th>
+                  <th>{tr("默认")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -146,40 +150,40 @@ export function OverviewPage() {
                           </span>
                         ))
                       ) : (
-                        <span className="muted">无</span>
+                        <span className="muted">{tr("无")}</span>
                       )}
                     </td>
-                    <td>{b.default ? <span className="badge ok">默认</span> : null}</td>
+                    <td>{b.default ? <span className="badge ok">{tr("默认")}</span> : null}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         ) : (
-          <div className="empty">尚未配置机器人</div>
+          <div className="empty">{tr("尚未配置机器人")}</div>
         )}
       </div>
 
       {stats ? (
         <div className="panel">
           <div className="panel-head">
-            <h2>运行状态</h2>
-            <span className="muted">版本 {stats.version || ""}</span>
+            <h2>{tr("运行状态")}</h2>
+            <span className="muted">{tr("版本 {version}", { version: stats.version || "" })}</span>
           </div>
           <div className="two-col">
             <div>
               <table>
                 <tbody>
                   <tr>
-                    <th>运行时长</th>
-                    <td>{fmtNum(Math.round((stats.uptime_seconds || 0) / 60))} 分钟</td>
+                    <th>{tr("运行时长")}</th>
+                    <td>{tr("{n} 分钟", { n: fmtNum(Math.round((stats.uptime_seconds || 0) / 60)) })}</td>
                   </tr>
                   <tr>
                     <th>Goroutines</th>
                     <td>{fmtNum(stats.goroutines)}</td>
                   </tr>
                   <tr>
-                    <th>内存占用</th>
+                    <th>{tr("内存占用")}</th>
                     <td>
                       {fmtBytes(stats.memory_alloc_bytes)} / {fmtBytes(stats.memory_sys_bytes)}
                     </td>

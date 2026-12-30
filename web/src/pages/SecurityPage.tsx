@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
@@ -45,7 +46,7 @@ export function SecurityPage() {
       const data = await api<{ sessions?: AuthSession[] }>("/api/auth/sessions");
       setSessions(data.sessions || []);
     } catch (e) {
-      toast("加载会话失败：" + errMsg(e), true);
+      toast(tr("加载会话失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setSessionsLoading(false);
     }
@@ -74,11 +75,11 @@ export function SecurityPage() {
 
   async function changePassword() {
     if (!curPw || !newPw) {
-      toast("请填写当前密码和新密码", true);
+      toast(tr("请填写当前密码和新密码"), true);
       return;
     }
     if (newPw !== confirmPw) {
-      toast("两次输入的新密码不一致", true);
+      toast(tr("两次输入的新密码不一致"), true);
       return;
     }
     setPwBusy(true);
@@ -87,13 +88,13 @@ export function SecurityPage() {
         method: "POST",
         body: { current_password: curPw, new_password: newPw },
       });
-      toast("密码已修改，其他会话已退出");
+      toast(tr("密码已修改，其他会话已退出"));
       setCurPw("");
       setNewPw("");
       setConfirmPw("");
       await loadSessions();
     } catch (e) {
-      toast("修改失败：" + errMsg(e), true);
+      toast(tr("修改失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setPwBusy(false);
     }
@@ -101,9 +102,9 @@ export function SecurityPage() {
 
   async function revokeSession(s: AuthSession) {
     const ok = await confirmDialog({
-      title: "撤销会话",
-      message: s.current ? "撤销当前会话会让你退出登录，继续？" : "撤销这个会话？",
-      confirmText: "撤销",
+      title: tr("撤销会话"),
+      message: s.current ? tr("撤销当前会话会让你退出登录，继续？") : tr("撤销这个会话？"),
+      confirmText: tr("撤销"),
       danger: true,
     });
     if (!ok) return;
@@ -113,38 +114,38 @@ export function SecurityPage() {
         window.location.reload();
         return;
       }
-      toast("会话已撤销");
+      toast(tr("会话已撤销"));
       await loadSessions();
     } catch (e) {
-      toast("撤销失败：" + errMsg(e), true);
+      toast(tr("撤销失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
   async function revokeOthers() {
     if (
       !(await confirmDialog({
-        title: "撤销其他会话",
-        message: "撤销除当前会话外的其他所有会话？",
-        confirmText: "全部撤销",
+        title: tr("撤销其他会话"),
+        message: tr("撤销除当前会话外的其他所有会话？"),
+        confirmText: tr("全部撤销"),
         danger: true,
       }))
     )
       return;
     try {
       await api("/api/auth/sessions/others", { method: "DELETE" });
-      toast("其他会话已撤销");
+      toast(tr("其他会话已撤销"));
       await loadSessions();
     } catch (e) {
-      toast("撤销失败：" + errMsg(e), true);
+      toast(tr("撤销失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
   async function logoutAll() {
     if (
       !(await confirmDialog({
-        title: "退出所有设备",
-        message: "退出所有设备（包括当前会话）？",
-        confirmText: "全部退出",
+        title: tr("退出所有设备"),
+        message: tr("退出所有设备（包括当前会话）？"),
+        confirmText: tr("全部退出"),
         danger: true,
       }))
     )
@@ -153,16 +154,16 @@ export function SecurityPage() {
       await api("/api/auth/logout-all", { method: "POST", body: {} });
       await logout();
     } catch (e) {
-      toast("操作失败：" + errMsg(e), true);
+      toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
   async function resendVerification() {
     try {
       await api("/api/auth/resend-verification", { method: "POST", body: {} });
-      toast("验证邮件已发送，请查收");
+      toast(tr("验证邮件已发送，请查收"));
     } catch (e) {
-      toast("发送失败：" + errMsg(e), true);
+      toast(tr("发送失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
@@ -173,9 +174,9 @@ export function SecurityPage() {
       setSetup(data);
       setTotpCode("");
       setTotpPending(true);
-      toast("已生成密钥，请在验证器中添加后输入验证码启用");
+      toast(tr("已生成密钥，请在验证器中添加后输入验证码启用"));
     } catch (e) {
-      toast("初始化失败：" + errMsg(e), true);
+      toast(tr("初始化失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setTotpBusy(false);
     }
@@ -183,19 +184,19 @@ export function SecurityPage() {
 
   async function enableTotp() {
     if (!totpCode.trim()) {
-      toast("请输入 6 位验证码", true);
+      toast(tr("请输入 6 位验证码"), true);
       return;
     }
     setTotpBusy(true);
     try {
       await api("/api/auth/2fa/enable", { method: "POST", body: { code: totpCode.trim() } });
-      toast("两步验证已启用");
+      toast(tr("两步验证已启用"));
       setSetup(null);
       setTotpCode("");
       await loadTwoFactor();
       await refreshMe();
     } catch (e) {
-      toast("启用失败：" + errMsg(e), true);
+      toast(tr("启用失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setTotpBusy(false);
     }
@@ -203,7 +204,7 @@ export function SecurityPage() {
 
   async function disableTotp() {
     if (!disablePw) {
-      toast("请输入当前密码", true);
+      toast(tr("请输入当前密码"), true);
       return;
     }
     setTotpBusy(true);
@@ -212,14 +213,14 @@ export function SecurityPage() {
         method: "POST",
         body: { password: disablePw, code: disableCode.trim() },
       });
-      toast("两步验证已关闭");
+      toast(tr("两步验证已关闭"));
       setDisablePw("");
       setDisableCode("");
       setSetup(null);
       await loadTwoFactor();
       await refreshMe();
     } catch (e) {
-      toast("关闭失败：" + errMsg(e), true);
+      toast(tr("关闭失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setTotpBusy(false);
     }
@@ -230,14 +231,14 @@ export function SecurityPage() {
     setAccepting(true);
     try {
       await api("/api/team/invites/accept", { method: "POST", body: { token: inviteToken } });
-      toast("已加入团队");
+      toast(tr("已加入团队"));
       setInviteToken("");
       if (window.location.hash.startsWith("#accept-invite")) {
         window.location.hash = "team";
       }
       navigate("team");
     } catch (e) {
-      toast("接受邀请失败：" + errMsg(e), true);
+      toast(tr("接受邀请失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setAccepting(false);
     }
@@ -250,11 +251,11 @@ export function SecurityPage() {
       {inviteToken ? (
         <div className="panel" style={{ marginBottom: 16 }}>
           <div className="panel-head">
-            <h2>团队邀请</h2>
+            <h2>{tr("团队邀请")}</h2>
           </div>
-          <p className="panel-sub">你收到了一份团队邀请，接受后将加入对方团队并共享团队套餐。</p>
+          <p className="panel-sub">{tr("你收到了一份团队邀请，接受后将加入对方团队并共享团队套餐。")}</p>
           <button type="button" className="btn" disabled={accepting} onClick={() => void acceptInvite()}>
-            {accepting ? "处理中…" : "接受团队邀请"}
+            {accepting ? tr("处理中…") : tr("接受团队邀请")}
           </button>
         </div>
       ) : null}
@@ -262,23 +263,22 @@ export function SecurityPage() {
       {needsVerify ? (
         <div className="panel" style={{ marginBottom: 16 }}>
           <div className="panel-head">
-            <h2>邮箱验证</h2>
-            <span className="badge accent">待验证</span>
+            <h2>{tr("邮箱验证")}</h2>
+            <span className="badge accent">{tr("待验证")}</span>
           </div>
-          <p className="panel-sub">你的邮箱尚未验证，请查收验证邮件或重新发送。</p>
+          <p className="panel-sub">{tr("你的邮箱尚未验证，请查收验证邮件或重新发送。")}</p>
           <button type="button" className="btn" onClick={() => void resendVerification()}>
-            重新发送验证邮件
-          </button>
+            {tr("重新发送验证邮件")}</button>
         </div>
       ) : null}
 
       <div className="two-col">
         <div className="panel">
           <div className="panel-head">
-            <h2>修改密码</h2>
+            <h2>{tr("修改密码")}</h2>
           </div>
           <div className="field">
-            <label>当前密码</label>
+            <label>{tr("当前密码")}</label>
             <input
               type="password"
               autoComplete="current-password"
@@ -287,7 +287,7 @@ export function SecurityPage() {
             />
           </div>
           <div className="field">
-            <label>新密码（至少 8 位）</label>
+            <label>{tr("新密码（至少 8 位）")}</label>
             <input
               type="password"
               autoComplete="new-password"
@@ -296,7 +296,7 @@ export function SecurityPage() {
             />
           </div>
           <div className="field">
-            <label>确认新密码</label>
+            <label>{tr("确认新密码")}</label>
             <input
               type="password"
               autoComplete="new-password"
@@ -305,20 +305,20 @@ export function SecurityPage() {
             />
           </div>
           <button type="button" className="btn" disabled={pwBusy} onClick={() => void changePassword()}>
-            {pwBusy ? "提交中…" : "修改密码"}
+            {pwBusy ? tr("提交中…") : tr("修改密码")}
           </button>
         </div>
 
         <div className="panel">
           <div className="panel-head">
-            <h2>两步验证（TOTP）</h2>
-            <span className={"badge " + (totpEnabled ? "ok" : "")}>{totpEnabled ? "已启用" : "未启用"}</span>
+            <h2>{tr("两步验证（TOTP）")}</h2>
+            <span className={"badge " + (totpEnabled ? "ok" : "")}>{totpEnabled ? tr("已启用") : tr("未启用")}</span>
           </div>
           {totpEnabled ? (
             <>
-              <p className="panel-sub">登录时需要输入验证器中的 6 位动态码。关闭需要当前密码（可选验证码）。</p>
+              <p className="panel-sub">{tr("登录时需要输入验证器中的 6 位动态码。关闭需要当前密码（可选验证码）。")}</p>
               <div className="field">
-                <label>当前密码</label>
+                <label>{tr("当前密码")}</label>
                 <input
                   type="password"
                   autoComplete="current-password"
@@ -327,46 +327,41 @@ export function SecurityPage() {
                 />
               </div>
               <div className="field">
-                <label>验证码（可选）</label>
+                <label>{tr("验证码（可选）")}</label>
                 <input value={disableCode} onChange={(e) => setDisableCode(e.target.value)} placeholder="123456" />
               </div>
               <button type="button" className="btn danger" disabled={totpBusy} onClick={() => void disableTotp()}>
-                关闭两步验证
-              </button>
+                {tr("关闭两步验证")}</button>
             </>
           ) : setup ? (
             <>
               <p className="panel-sub">
-                在验证器（如 Google Authenticator / 1Password）中手动添加密钥，或使用 otpauth 链接，然后输入 6 位验证码完成启用。
-              </p>
+                {tr("在验证器（如 Google Authenticator / 1Password）中手动添加密钥，或使用 otpauth 链接，然后输入 6 位验证码完成启用。")}</p>
               <div className="field">
-                <label>密钥</label>
+                <label>{tr("密钥")}</label>
                 <input readOnly value={setup.secret} className="mono" />
               </div>
               <div className="field">
-                <label>otpauth 链接</label>
+                <label>{tr("otpauth 链接")}</label>
                 <input readOnly value={setup.otpauth_url} className="mono" />
               </div>
               <div className="field">
-                <label>6 位验证码</label>
+                <label>{tr("6 位验证码")}</label>
                 <input value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="123456" />
               </div>
               <button type="button" className="btn" disabled={totpBusy} onClick={() => void enableTotp()}>
-                启用两步验证
-              </button>{" "}
+                {tr("启用两步验证")}</button>{" "}
               <button type="button" className="btn ghost" onClick={() => setSetup(null)}>
-                取消
-              </button>
+                {tr("取消")}</button>
             </>
           ) : (
             <>
               <p className="panel-sub">
-                开启两步验证后，使用密码登录时还需提供验证器动态码，可显著提升账号安全。
-                {totpPending ? " 你已生成过密钥但尚未启用，可重新生成。" : ""}
+                {tr("开启两步验证后，使用密码登录时还需提供验证器动态码，可显著提升账号安全。")}
+                {totpPending ? tr("你已生成过密钥但尚未启用，可重新生成。") : ""}
               </p>
               <button type="button" className="btn" disabled={totpBusy} onClick={() => void startTotpSetup()}>
-                开始设置两步验证
-              </button>
+                {tr("开始设置两步验证")}</button>
             </>
           )}
         </div>
@@ -374,28 +369,26 @@ export function SecurityPage() {
 
       <div className="panel" style={{ marginTop: 16 }}>
         <div className="panel-head">
-          <h2>登录会话</h2>
+          <h2>{tr("登录会话")}</h2>
           <div className="nowrap">
             <button type="button" className="btn ghost sm" onClick={() => void revokeOthers()}>
-              撤销其他会话
-            </button>{" "}
+              {tr("撤销其他会话")}</button>{" "}
             <button type="button" className="btn danger sm" onClick={() => void logoutAll()}>
-              退出所有设备
-            </button>
+              {tr("退出所有设备")}</button>
           </div>
         </div>
         {sessionsLoading ? (
-          <div className="loading">加载中…</div>
+          <div className="loading">{tr("加载中…")}</div>
         ) : sessions.length ? (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>会话 ID</th>
-                  <th>登录时间</th>
-                  <th>过期时间</th>
-                  <th>状态</th>
-                  <th>操作</th>
+                  <th>{tr("会话 ID")}</th>
+                  <th>{tr("登录时间")}</th>
+                  <th>{tr("过期时间")}</th>
+                  <th>{tr("状态")}</th>
+                  <th>{tr("操作")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -404,11 +397,10 @@ export function SecurityPage() {
                     <td className="mono">{s.id}</td>
                     <td>{fmtTime(s.created_at)}</td>
                     <td>{fmtTime(s.expires_at)}</td>
-                    <td>{s.current ? <span className="badge ok">当前会话</span> : <span className="badge">其他设备</span>}</td>
+                    <td>{s.current ? <span className="badge ok">{tr("当前会话")}</span> : <span className="badge">{tr("其他设备")}</span>}</td>
                     <td>
                       <button type="button" className="btn danger sm" onClick={() => void revokeSession(s)}>
-                        撤销
-                      </button>
+                        {tr("撤销")}</button>
                     </td>
                   </tr>
                 ))}
@@ -416,7 +408,7 @@ export function SecurityPage() {
             </table>
           </div>
         ) : (
-          <div className="empty">暂无活动会话</div>
+          <div className="empty">{tr("暂无活动会话")}</div>
         )}
       </div>
     </>

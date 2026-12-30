@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
 
@@ -126,9 +127,9 @@ export function DialogHost() {
   const opts = pending.opts;
   const isPrompt = pending.kind === "prompt";
   const danger = !!opts.danger;
-  const title = opts.title || (isPrompt ? "请输入" : "请确认");
-  const confirmText = opts.confirmText || (isPrompt ? "确定" : danger ? "删除" : "确定");
-  const cancelText = opts.cancelText || "取消";
+  const title = opts.title || (isPrompt ? tr("请输入") : tr("请确认"));
+  const confirmText = opts.confirmText || (isPrompt ? tr("确定") : danger ? tr("删除") : tr("确定"));
+  const cancelText = opts.cancelText || tr("取消");
   const promptOpts = isPrompt ? (opts as PromptOptions) : null;
   const promptMissing = !!promptOpts?.required && !value.trim();
 
@@ -160,8 +161,8 @@ export function DialogHost() {
           <button
             type="button"
             className="icon-btn"
-            aria-label="关闭"
-            title="关闭"
+            aria-label={tr("关闭")}
+            title={tr("关闭")}
             onClick={() => settle(isPrompt ? null : false)}
           >
             <X size={15} />

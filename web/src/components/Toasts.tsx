@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 
 export interface ToastItem {
@@ -20,7 +21,7 @@ export function Toasts({ items, onDismiss }: ToastsProps) {
           key={t.id}
           className={"toast" + (t.kind === "err" ? " err" : "")}
           onClick={() => onDismiss(t.id)}
-          title="点击关闭"
+          title={tr("点击关闭")}
         >
           {t.kind === "err" ? (
             <AlertCircle size={15} aria-hidden="true" />

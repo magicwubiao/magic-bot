@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
@@ -58,7 +59,7 @@ export function TemplatesPage() {
       setList(data.templates || []);
       setCategories(data.categories || []);
     } catch (e) {
-      toast("加载失败：" + errMsg(e), true);
+      toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setLoading(false);
     }
@@ -102,7 +103,7 @@ export function TemplatesPage() {
 
   async function save() {
     if (!name.trim() || !prompt.trim()) {
-      toast("名称和系统提示词不能为空", true);
+      toast(tr("名称和系统提示词不能为空"), true);
       return;
     }
     const body = {
@@ -117,26 +118,31 @@ export function TemplatesPage() {
     try {
       if (editingId !== null) {
         await api("/api/templates/" + editingId, { method: "PATCH", body });
-        toast("模板已更新");
+        toast(tr("模板已更新"));
       } else {
         await api("/api/templates", { method: "POST", body });
-        toast("模板已发布");
+        toast(tr("模板已发布"));
       }
       resetForm();
       await load();
     } catch (e) {
-      toast((editingId !== null ? "更新失败：" : "发布失败：") + errMsg(e), true);
+      toast(
+        editingId !== null
+          ? tr("更新失败：{error}", { error: errMsg(e) })
+          : tr("发布失败：{error}", { error: errMsg(e) }),
+        true,
+      );
     }
   }
 
   async function install(t: Template) {
     const botName = await promptDialog({
-      title: "安装模板",
-      message: "新机器人的名称（小写字母、数字、中划线）：",
-      label: "机器人名称",
+      title: tr("安装模板"),
+      message: tr("新机器人的名称（小写字母、数字、中划线）："),
+      label: tr("机器人名称"),
       defaultValue: t.name,
       placeholder: "my-bot",
-      confirmText: "安装",
+      confirmText: tr("安装"),
       required: true,
     });
     if (botName === null) return;
@@ -147,31 +153,31 @@ export function TemplatesPage() {
         method: "POST",
         body: { name: trimmed },
       });
-      toast("已安装机器人 " + ((d && d.bot) || trimmed));
+      toast(tr("已安装机器人 {name}", { name: (d && d.bot) || trimmed }));
       await loadBots(true);
       await load();
     } catch (e) {
-      toast("安装失败：" + errMsg(e), true);
+      toast(tr("安装失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
   async function remove(t: Template) {
     if (
       !(await confirmDialog({
-        title: "删除模板",
-        message: "删除模板「" + t.name + "」？",
-        confirmText: "删除",
+        title: tr("删除模板"),
+        message: tr("删除模板「{name}」？", { name: t.name }),
+        confirmText: tr("删除"),
         danger: true,
       }))
     )
       return;
     try {
       await api("/api/templates/" + t.id, { method: "DELETE" });
-      toast("已删除");
+      toast(tr("已删除"));
       if (editingId === t.id) resetForm();
       await load();
     } catch (e) {
-      toast("删除失败：" + errMsg(e), true);
+      toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
@@ -184,26 +190,25 @@ export function TemplatesPage() {
   return (
     <div className="panel">
       <div className="panel-head">
-        <h2>{editingId !== null ? "编辑模板" : "模板市场"}</h2>
-        <span className="muted">{fmtNum(list.length)} 个模板</span>
+        <h2>{editingId !== null ? tr("编辑模板") : tr("模板市场")}</h2>
+        <span className="muted">{tr("{n} 个模板", { n: fmtNum(list.length) })}</span>
       </div>
       <p className="panel-sub">
-        模板包含系统提示词、工具、模型等配置；安装后会创建一个运行时机器人并持久化，重启后仍然存在。
-      </p>
+        {tr("模板包含系统提示词、工具、模型等配置；安装后会创建一个运行时机器人并持久化，重启后仍然存在。")}</p>
 
       <div className="inline-form">
         <div className="field" style={{ flex: 1 }}>
-          <label>搜索模板</label>
+          <label>{tr("搜索模板")}</label>
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="按名称、描述、分类、提示词搜索…"
+            placeholder={tr("按名称、描述、分类、提示词搜索…")}
           />
         </div>
         <div className="field small">
-          <label>分类</label>
+          <label>{tr("分类")}</label>
           <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-            <option value="">全部</option>
+            <option value="">{tr("全部")}</option>
             {categories.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -212,15 +217,15 @@ export function TemplatesPage() {
           </select>
         </div>
         <div className="field small">
-          <label>排序</label>
+          <label>{tr("排序")}</label>
           <select value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="installs">按安装量</option>
-            <option value="newest">最新发布</option>
-            <option value="name">按名称</option>
+            <option value="installs">{tr("按安装量")}</option>
+            <option value="newest">{tr("最新发布")}</option>
+            <option value="name">{tr("按名称")}</option>
           </select>
         </div>
         <div className="field small" style={{ justifyContent: "flex-end" }}>
-          <label style={{ visibility: "hidden" }}>筛选</label>
+          <label style={{ visibility: "hidden" }}>{tr("筛选")}</label>
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 400 }}>
             <input
               type="checkbox"
@@ -228,34 +233,33 @@ export function TemplatesPage() {
               onChange={(e) => setMineOnly(e.target.checked)}
               style={{ width: "auto" }}
             />
-            只看我创建的
-          </label>
+            {tr("只看我创建的")}</label>
         </div>
       </div>
 
       <div className="inline-form" style={{ borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: 12 }}>
         <div className="field small">
-          <label>名称</label>
+          <label>{tr("名称")}</label>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="researcher" />
         </div>
         <div className="field small">
-          <label>分类</label>
+          <label>{tr("分类")}</label>
           <input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="research" />
         </div>
         <div className="field">
-          <label>说明</label>
+          <label>{tr("说明")}</label>
           <input
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="一句话介绍"
+            placeholder={tr("一句话介绍")}
           />
         </div>
         <div className="field small">
-          <label>模型（可选）</label>
+          <label>{tr("模型（可选）")}</label>
           <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-4o-mini" />
         </div>
         <div className="field small">
-          <label>工具（逗号分隔）</label>
+          <label>{tr("工具（逗号分隔）")}</label>
           <input
             value={tools}
             onChange={(e) => setTools(e.target.value)}
@@ -263,15 +267,15 @@ export function TemplatesPage() {
           />
         </div>
         <div className="field" style={{ flexBasis: "100%" }}>
-          <label>系统提示词</label>
+          <label>{tr("系统提示词")}</label>
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="你是一位…"
+            placeholder={tr("你是一位…")}
           />
         </div>
         <div className="field small" style={{ justifyContent: "flex-end" }}>
-          <label style={{ visibility: "hidden" }}>可见性</label>
+          <label style={{ visibility: "hidden" }}>{tr("可见性")}</label>
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 400 }}>
             <input
               type="checkbox"
@@ -279,32 +283,30 @@ export function TemplatesPage() {
               onChange={(e) => setIsPublic(e.target.checked)}
               style={{ width: "auto" }}
             />
-            公开到市场
-          </label>
+            {tr("公开到市场")}</label>
         </div>
         <button type="button" className="btn" onClick={() => void save()}>
-          {editingId !== null ? "保存修改" : "发布模板"}
+          {editingId !== null ? tr("保存修改") : tr("发布模板")}
         </button>
         {editingId !== null ? (
           <button type="button" className="btn ghost" onClick={resetForm}>
-            取消编辑
-          </button>
+            {tr("取消编辑")}</button>
         ) : null}
       </div>
 
       {loading ? (
-        <div className="loading">加载中…</div>
+        <div className="loading">{tr("加载中…")}</div>
       ) : list.length ? (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>名称</th>
-                <th>分类</th>
-                <th>说明</th>
-                <th>作者</th>
-                <th>安装次数</th>
-                <th>操作</th>
+                <th>{tr("名称")}</th>
+                <th>{tr("分类")}</th>
+                <th>{tr("说明")}</th>
+                <th>{tr("作者")}</th>
+                <th>{tr("安装次数")}</th>
+                <th>{tr("操作")}</th>
               </tr>
             </thead>
             <tbody>
@@ -314,12 +316,10 @@ export function TemplatesPage() {
                     <strong>{t.name}</strong>
                     {t.public ? (
                       <span className="badge accent" style={{ marginLeft: 4 }}>
-                        公开
-                      </span>
+                        {tr("公开")}</span>
                     ) : (
                       <span className="badge" style={{ marginLeft: 4 }}>
-                        私有
-                      </span>
+                        {tr("私有")}</span>
                     )}
                   </td>
                   <td>{t.category || "—"}</td>
@@ -328,16 +328,13 @@ export function TemplatesPage() {
                   <td>{fmtNum(t.installs)}</td>
                   <td className="nowrap">
                     <button type="button" className="btn sm" onClick={() => void install(t)}>
-                      安装为机器人
-                    </button>{" "}
+                      {tr("安装为机器人")}</button>{" "}
                     {canManage(t) ? (
                       <>
                         <button type="button" className="btn ghost sm" onClick={() => startEdit(t)}>
-                          编辑
-                        </button>{" "}
+                          {tr("编辑")}</button>{" "}
                         <button type="button" className="btn danger sm" onClick={() => void remove(t)}>
-                          删除
-                        </button>
+                          {tr("删除")}</button>
                       </>
                     ) : null}
                   </td>
@@ -347,7 +344,7 @@ export function TemplatesPage() {
           </table>
         </div>
       ) : (
-        <div className="empty">{q || categoryFilter || mineOnly ? "没有匹配的模板" : "还没有模板"}</div>
+        <div className="empty">{q || categoryFilter || mineOnly ? tr("没有匹配的模板") : tr("还没有模板")}</div>
       )}
     </div>
   );

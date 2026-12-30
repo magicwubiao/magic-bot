@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { fmtNum, fmtUSD } from "../utils";
 
 interface BarChartProps {
@@ -9,7 +10,7 @@ interface BarChartProps {
 }
 
 export function BarChart({ daily, field, money, color, label }: BarChartProps) {
-  if (!daily || !daily.length) return <div className="empty">暂无数据</div>;
+  if (!daily || !daily.length) return <div className="empty">{tr("暂无数据")}</div>;
   const W = 640;
   const H = 200;
   const padL = 52;

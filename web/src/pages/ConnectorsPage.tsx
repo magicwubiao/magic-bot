@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
@@ -33,7 +34,7 @@ export function ConnectorsPage() {
       setProviders(p.providers || []);
       setAccounts(a.accounts || []);
     } catch (e) {
-      toast("加载失败：" + errMsg(e), true);
+      toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setLoading(false);
     }
@@ -46,19 +47,19 @@ export function ConnectorsPage() {
   async function disconnect(a: Account) {
     if (
       !(await confirmDialog({
-        title: "断开账号",
-        message: "断开这个账号？机器人将无法再调用它。",
-        confirmText: "断开",
+        title: tr("断开账号"),
+        message: tr("断开这个账号？机器人将无法再调用它。"),
+        confirmText: tr("断开"),
         danger: true,
       }))
     )
       return;
     try {
       await api("/api/oauth/accounts/" + a.id, { method: "DELETE" });
-      toast("已断开");
+      toast(tr("已断开"));
       await load();
     } catch (e) {
-      toast("操作失败：" + errMsg(e), true);
+      toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
@@ -66,15 +67,13 @@ export function ConnectorsPage() {
     <>
       <div className="panel">
         <div className="panel-head">
-          <h2>OAuth 连接器</h2>
-          <span className="muted">{fmtNum(providers.length)} 个已配置</span>
+          <h2>{tr("OAuth 连接器")}</h2>
+          <span className="muted">{tr("{n} 个已配置", { n: fmtNum(providers.length) })}</span>
         </div>
         <p className="panel-sub">
-          连接后机器人可通过 connector_list / connector_request 调用 Gmail、Google
-          Calendar、GitHub、Slack、Notion 等外部服务；令牌加密存储并自动刷新。
-        </p>
+          {tr("连接后机器人可通过 connector_list / connector_request 调用 Gmail、Google Calendar、GitHub、Slack、Notion 等外部服务；令牌加密存储并自动刷新。")}</p>
         {loading ? (
-          <div className="loading">加载中…</div>
+          <div className="loading">{tr("加载中…")}</div>
         ) : providers.length ? (
           <div className="cards" style={{ marginBottom: 0 }}>
             {providers.map((p) => (
@@ -88,36 +87,34 @@ export function ConnectorsPage() {
                       </span>
                     ))
                   ) : (
-                    <span className="muted">未连接</span>
+                    <span className="muted">{tr("未连接")}</span>
                   )}
                 </div>
                 <a className="btn sm" href={p.start_url}>
-                  连接账号
-                </a>
+                  {tr("连接账号")}</a>
               </div>
             ))}
           </div>
         ) : (
           <div className="empty">
-            服务端未配置连接器（在 config.json 的 connectors 中配置 client_id / client_secret）
-          </div>
+            {tr("服务端未配置连接器（在 config.json 的 connectors 中配置 client_id / client_secret）")}</div>
         )}
       </div>
 
       <div className="panel">
         <div className="panel-head">
-          <h2>已连接账号</h2>
+          <h2>{tr("已连接账号")}</h2>
         </div>
         {accounts.length ? (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>服务</th>
-                  <th>账号</th>
-                  <th>权限</th>
-                  <th>令牌过期</th>
-                  <th>操作</th>
+                  <th>{tr("服务")}</th>
+                  <th>{tr("账号")}</th>
+                  <th>{tr("权限")}</th>
+                  <th>{tr("令牌过期")}</th>
+                  <th>{tr("操作")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -133,8 +130,7 @@ export function ConnectorsPage() {
                         className="btn danger sm"
                         onClick={() => void disconnect(a)}
                       >
-                        断开
-                      </button>
+                        {tr("断开")}</button>
                     </td>
                   </tr>
                 ))}
@@ -142,7 +138,7 @@ export function ConnectorsPage() {
             </table>
           </div>
         ) : (
-          <div className="empty">还没有连接任何账号</div>
+          <div className="empty">{tr("还没有连接任何账号")}</div>
         )}
       </div>
     </>

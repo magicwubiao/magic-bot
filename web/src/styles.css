@@ -167,6 +167,28 @@ a:hover {
 /* =========================================================================
    Auth
    ========================================================================= */
+.auth-lang {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.auth-lang:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
 .auth-screen {
   min-height: 100vh;
   display: flex;

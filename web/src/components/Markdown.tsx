@@ -1,3 +1,4 @@
+import { t as tr, useLang } from "../i18n";
 import { createElement, memo, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
@@ -313,9 +314,9 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
     <div className="md-code">
       <div className="md-code-head">
         <span className="md-lang">{lang || "text"}</span>
-        <button type="button" className="md-copy" onClick={() => void onCopy()} title="复制代码">
+        <button type="button" className="md-copy" onClick={() => void onCopy()} title={tr("复制代码")}>
           {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-          {copied ? "已复制" : "复制"}
+          {copied ? tr("已复制") : tr("复制")}
         </button>
       </div>
       <pre>
@@ -420,6 +421,7 @@ export const Markdown = memo(function Markdown({
   text: string;
   caret?: boolean;
 }) {
+  useLang();
   const blocks = useMemo(() => parseBlocks(text), [text]);
   const lastIsPara = blocks.length > 0 && blocks[blocks.length - 1].type === "para";
   return (

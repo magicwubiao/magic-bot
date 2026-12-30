@@ -1,6 +1,7 @@
+import { getLang, t as tr, toggleLang, useLang } from "../i18n";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Languages } from "lucide-react";
 import { api, errMsg } from "../api";
 import type { AuthProviders, Me } from "../types";
 import { LogoMark } from "../components/Logo";
@@ -22,6 +23,7 @@ function hashFlow(): { mode: Mode; token: string } | null {
 }
 
 export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
+  const lang = useLang();
   const first = !me.has_users;
   const flow = hashFlow();
   const [mode, setMode] = useState<Mode>(flow ? flow.mode : first ? "register" : "login");
@@ -38,6 +40,10 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
   const [verifyState, setVerifyState] = useState<"pending" | "ok" | "fail">("pending");
   const [verifyMsg, setVerifyMsg] = useState("");
   const [providers, setProviders] = useState<AuthProviders | null>(null);
+
+  useEffect(() => {
+    document.title = `${tr("登录")} · Magic Bot`;
+  }, [lang]);
 
   useEffect(() => {
     let alive = true;
@@ -124,21 +130,21 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
         setPassword("");
         if (data && data.verification_required) {
           setMode("login");
-          setNotice("验证邮件已发送到 " + email.trim() + "，请先完成邮箱验证再登录。");
+          setNotice(tr("验证邮件已发送到 {email}，请先完成邮箱验证再登录。", { email: email.trim() }));
           await onAuthenticated();
           return;
         }
         await onAuthenticated();
       } else if (mode === "forgot") {
         await api("/api/auth/forgot-password", { method: "POST", body: { email: email.trim() } });
-        setNotice("如果该邮箱已注册，我们已发送重置密码链接（30 分钟内有效），请查收邮件。");
+        setNotice(tr("如果该邮箱已注册，我们已发送重置密码链接（30 分钟内有效），请查收邮件。"));
       } else if (mode === "reset") {
         if (password !== confirm) {
-          setError("两次输入的密码不一致");
+          setError(tr("两次输入的密码不一致"));
           return;
         }
         await api("/api/auth/reset-password", { method: "POST", body: { token, password } });
-        backToLogin("密码已重置，请使用新密码登录。");
+        backToLogin(tr("密码已重置，请使用新密码登录。"));
       }
     } catch (e) {
       setError(errMsg(e));
@@ -152,31 +158,41 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
   const title =
     mode === "register"
       ? first
-        ? "创建管理员账户"
-        : "创建账户"
+        ? tr("创建管理员账户")
+        : tr("创建账户")
       : mode === "forgot"
-        ? "找回密码"
+        ? tr("找回密码")
         : mode === "reset"
-          ? "重置密码"
+          ? tr("重置密码")
           : mode === "verify"
-            ? "验证邮箱"
-            : "登录 Magic Bot";
+            ? tr("验证邮箱")
+            : tr("登录 Magic Bot");
 
   const sub =
     mode === "register"
       ? first
-        ? "首次启动：第一个账户将成为系统管理员，可管理用户、计费与知识库。"
-        : "开放注册已开启，注册后为普通用户。"
+        ? tr("首次启动：第一个账户将成为系统管理员，可管理用户、计费与知识库。")
+        : tr("开放注册已开启，注册后为普通用户。")
       : mode === "forgot"
-        ? "输入注册时使用的邮箱，我们会发送重置密码链接。"
+        ? tr("输入注册时使用的邮箱，我们会发送重置密码链接。")
         : mode === "reset"
-          ? "为新账户设置一个新密码（至少 8 位）。"
+          ? tr("为新账户设置一个新密码（至少 8 位）。")
           : mode === "verify"
-            ? "正在确认你的邮箱验证链接。"
-            : "使用邮箱与密码继续，或选择企业账号登录。";
+            ? tr("正在确认你的邮箱验证链接。")
+            : tr("使用邮箱与密码继续，或选择企业账号登录。");
 
   return (
     <div className="auth-screen">
+      <button
+        type="button"
+        className="auth-lang"
+        onClick={() => toggleLang()}
+        title={getLang() === "zh" ? "Switch to English" : "切换到中文"}
+        aria-label={getLang() === "zh" ? "Switch to English" : "切换到中文"}
+      >
+        <Languages size={14} aria-hidden="true" />
+        {getLang() === "zh" ? "English" : "中文"}
+      </button>
       <div className="auth-card">
         <div className="brand">
           <span className="brand-mark">
@@ -196,26 +212,25 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
         {mode === "verify" ? (
           <div>
             {verifyState === "pending" ? (
-              <p className="panel-sub">验证中…</p>
+              <p className="panel-sub">{tr("验证中…")}</p>
             ) : verifyState === "ok" ? (
-              <p className="panel-sub">邮箱验证成功！现在可以登录了。</p>
+              <p className="panel-sub">{tr("邮箱验证成功！现在可以登录了。")}</p>
             ) : (
-              <div className="auth-error">验证失败：{verifyMsg || "链接无效或已过期"}</div>
+              <div className="auth-error">{tr("验证失败：{error}", { error: verifyMsg || tr("链接无效或已过期") })}</div>
             )}
             <button className="btn block" type="button" onClick={() => backToLogin()}>
-              返回登录
-            </button>
+              {tr("返回登录")}</button>
           </div>
         ) : (
           <form onSubmit={onSubmit} autoComplete="on">
             {registering ? (
               <div className="field">
-                <label htmlFor="authName">名称（可选）</label>
+                <label htmlFor="authName">{tr("名称（可选）")}</label>
                 <input
                   id="authName"
                   name="name"
                   maxLength={80}
-                  placeholder="你的称呼"
+                  placeholder={tr("你的称呼")}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
@@ -223,7 +238,7 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
             ) : null}
             {mode !== "reset" ? (
               <div className="field">
-                <label htmlFor="authEmail">邮箱</label>
+                <label htmlFor="authEmail">{tr("邮箱")}</label>
                 <input
                   id="authEmail"
                   name="email"
@@ -238,7 +253,7 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
             ) : null}
             {mode !== "forgot" ? (
               <div className="field">
-                <label htmlFor="authPassword">{mode === "reset" ? "新密码（至少 8 位）" : "密码（至少 8 位）"}</label>
+                <label htmlFor="authPassword">{mode === "reset" ? tr("新密码（至少 8 位）") : tr("密码（至少 8 位）")}</label>
                 <input
                   id="authPassword"
                   name="password"
@@ -254,7 +269,7 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
             ) : null}
             {mode === "reset" ? (
               <div className="field">
-                <label htmlFor="authConfirm">确认新密码</label>
+                <label htmlFor="authConfirm">{tr("确认新密码")}</label>
                 <input
                   id="authConfirm"
                   name="confirm"
@@ -270,7 +285,7 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
             ) : null}
             {mode === "login" && needTotp ? (
               <div className="field">
-                <label htmlFor="authTotp">两步验证码（6 位）</label>
+                <label htmlFor="authTotp">{tr("两步验证码（6 位）")}</label>
                 <input
                   id="authTotp"
                   name="totp"
@@ -284,16 +299,16 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
             ) : null}
             <button className="btn block" type="submit" disabled={busy}>
               {busy
-                ? "请稍候…"
+                ? tr("请稍候…")
                 : mode === "register"
                   ? first
-                    ? "创建并进入"
-                    : "注册"
+                    ? tr("创建并进入")
+                    : tr("注册")
                   : mode === "forgot"
-                    ? "发送重置邮件"
+                    ? tr("发送重置邮件")
                     : mode === "reset"
-                      ? "重置密码"
-                      : "登录"}
+                      ? tr("重置密码")
+                      : tr("登录")}
               {!busy ? <ArrowRight size={15} /> : null}
             </button>
           </form>
@@ -302,10 +317,10 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
         {mode === "login" && providers?.sso?.enabled ? (
           <div>
             <div className="auth-or">
-              <span>或使用企业账号</span>
+              <span>{tr("或使用企业账号")}</span>
             </div>
             <a className="sso-btn" href={providers.sso.login_url || "/api/auth/oidc/start"}>
-              使用 {providers.sso.label || "SSO"} 登录
+              {tr("使用 {provider} 登录", { provider: providers.sso.label || "SSO" })}
             </a>
           </div>
         ) : null}
@@ -315,32 +330,28 @@ export function AuthPage({ me, onAuthenticated }: AuthPageProps) {
             <>
               {me.open_registration ? (
                 <>
-                  还没有账户？{" "}
+                  {tr("还没有账户？")}{" "}
                   <button type="button" className="link-btn" onClick={() => setMode("register")}>
-                    注册新账户
-                  </button>
+                    {tr("注册新账户")}</button>
                   {" · "}
                 </>
               ) : null}
               <button type="button" className="link-btn" onClick={() => setMode("forgot")}>
-                忘记密码？
-              </button>
+                {tr("忘记密码？")}</button>
             </>
           ) : mode === "register" ? (
             <>
-              已有账户？{" "}
+              {tr("已有账户？")}{" "}
               <button type="button" className="link-btn" onClick={() => backToLogin()}>
-                返回登录
-              </button>
+                {tr("返回登录")}</button>
             </>
           ) : mode !== "verify" ? (
             <button type="button" className="link-btn" onClick={() => backToLogin()}>
-              返回登录
-            </button>
+              {tr("返回登录")}</button>
           ) : null}
         </div>
         <div className="auth-foot">
-          <span>Magic Bot 控制台</span>
+          <span>{tr("Magic Bot 控制台")}</span>
           <span>{me.version ? `· v${me.version}` : ""}</span>
         </div>
       </div>

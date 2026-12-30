@@ -41,7 +41,7 @@
 - **钉钉**：HMAC 签名 + 时间戳窗口、msgId 去重、`sessionWebhook` 回复
 - **Slack**：签名校验、`chat.postMessage` / `chat.update` 流式、图片附件
 - **邮箱**：IMAP over TLS 收信、SMTP 发信，多邮箱按收件人地址路由到不同 Bot；入站校验 SPF / DKIM / DMARC（结果标注或按策略拒收），出站支持 DKIM 签名
-- **Web 控制台**：React 19 + TypeScript + Vite，构建产物嵌入二进制；覆盖对话、群聊、知识库、技能、例行任务、审批、媒体、连接器、模板市场、工作区、API Keys、用量计费、团队、账号安全与管理后台；支持明暗主题与 PWA；对话回复支持 Markdown 与代码块复制、停止生成/重新生成、草稿保存、智能吸底，全局提供 `Ctrl/Cmd+K` 命令面板、统一确认弹窗与可堆叠 Toast 通知
+- **Web 控制台**：React 19 + TypeScript + Vite，构建产物嵌入二进制；覆盖对话、群聊、知识库、技能、例行任务、审批、媒体、连接器、模板市场、工作区、API Keys、用量计费、团队、账号安全与管理后台；支持明暗主题、PWA 与中文 / English 双语界面（登录页、顶栏或命令面板随时切换，首次访问跟随浏览器语言）；对话回复支持 Markdown 与代码块复制、停止生成/重新生成、草稿保存、智能吸底，全局提供 `Ctrl/Cmd+K` 命令面板、统一确认弹窗与可堆叠 Toast 通知
 - **多 Bot 协作**：`ask_bot` 工具与 `POST /api/group/chat` 群聊
 - **提醒与通知中心**：控制台「提醒」页可新建/删除定时提醒；顶栏通知铃铛通过 SSE（`/api/notifications/stream`）实时接收提醒、例行任务结果与审批通知，并保留未读计数
 

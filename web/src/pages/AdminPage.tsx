@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
@@ -57,7 +58,7 @@ export function AdminPage() {
       setAudit((a && a.entries) || []);
       setStats(s);
     } catch (e) {
-      toast("加载失败：" + errMsg(e), true);
+      toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setLoading(false);
     }
@@ -84,35 +85,35 @@ export function AdminPage() {
       setPassword("");
       setRole("user");
       setQuota("0");
-      toast("用户已创建");
+      toast(tr("用户已创建"));
       await load();
     } catch (e) {
-      toast("创建失败：" + errMsg(e), true);
+      toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
   async function patchUser(id: number, body: Record<string, unknown>) {
     try {
       await api("/api/admin/users/" + id, { method: "PATCH", body });
-      toast("已保存");
+      toast(tr("已保存"));
       await load();
     } catch (e) {
-      toast("操作失败：" + errMsg(e), true);
+      toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
-  if (loading) return <div className="loading">加载中…</div>;
+  if (loading) return <div className="loading">{tr("加载中…")}</div>;
 
   return (
     <>
       <div className="panel">
         <div className="panel-head">
-          <h2>用户管理</h2>
-          <span className="muted">{fmtNum(users.length)} 个账户</span>
+          <h2>{tr("用户管理")}</h2>
+          <span className="muted">{tr("{n} 个账户", { n: fmtNum(users.length) })}</span>
         </div>
         <div className="inline-form">
           <div className="field">
-            <label>邮箱</label>
+            <label>{tr("邮箱")}</label>
             <input
               type="email"
               placeholder="user@example.com"
@@ -121,32 +122,32 @@ export function AdminPage() {
             />
           </div>
           <div className="field">
-            <label>名称</label>
+            <label>{tr("名称")}</label>
             <input
               maxLength={80}
-              placeholder="可选"
+              placeholder={tr("可选")}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
           </div>
           <div className="field">
-            <label>初始密码</label>
+            <label>{tr("初始密码")}</label>
             <input
               type="password"
-              placeholder="≥ 8 位"
+              placeholder={tr("≥ 8 位")}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
           </div>
           <div className="field small">
-            <label>角色</label>
+            <label>{tr("角色")}</label>
             <select value={role} onChange={(e) => setRole(e.target.value)}>
-              <option value="user">普通用户</option>
-              <option value="admin">管理员</option>
+              <option value="user">{tr("普通用户")}</option>
+              <option value="admin">{tr("管理员")}</option>
             </select>
           </div>
           <div className="field small">
-            <label>月度 Token 配额</label>
+            <label>{tr("月度 Token 配额")}</label>
             <input
               type="number"
               min={0}
@@ -155,21 +156,20 @@ export function AdminPage() {
             />
           </div>
           <button type="button" className="btn" onClick={() => void createUser()}>
-            创建用户
-          </button>
+            {tr("创建用户")}</button>
         </div>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
                 <th>ID</th>
-                <th>邮箱</th>
-                <th>名称</th>
-                <th>角色</th>
-                <th>状态</th>
-                <th>月度配额</th>
-                <th>创建时间</th>
-                <th>操作</th>
+                <th>{tr("邮箱")}</th>
+                <th>{tr("名称")}</th>
+                <th>{tr("角色")}</th>
+                <th>{tr("状态")}</th>
+                <th>{tr("月度配额")}</th>
+                <th>{tr("创建时间")}</th>
+                <th>{tr("操作")}</th>
               </tr>
             </thead>
             <tbody>
@@ -180,7 +180,7 @@ export function AdminPage() {
                     <td>{u.id}</td>
                     <td>
                       {u.email}
-                      {isSelf ? <span className="badge accent" style={{ marginLeft: 4 }}>我</span> : null}
+                      {isSelf ? <span className="badge accent" style={{ marginLeft: 4 }}>{tr("我")}</span> : null}
                     </td>
                     <td>{u.name || "—"}</td>
                     <td>
@@ -201,7 +201,7 @@ export function AdminPage() {
                       {u.monthly_token_quota && u.monthly_token_quota > 0 ? (
                         fmtNum(u.monthly_token_quota)
                       ) : (
-                        <span className="muted">不限</span>
+                        <span className="muted">{tr("不限")}</span>
                       )}
                     </td>
                     <td className="nowrap">{fmtTime(u.created_at)}</td>
@@ -213,9 +213,9 @@ export function AdminPage() {
                           const next = u.role === "admin" ? "user" : "admin";
                           if (
                             await confirmDialog({
-                              title: "修改角色",
-                              message: "将该用户角色改为 " + next + "？",
-                              confirmText: "确认修改",
+                              title: tr("修改角色"),
+                              message: tr("将该用户角色改为 {next}？", { next: next }),
+                              confirmText: tr("确认修改"),
                               danger: next === "user",
                             })
                           ) {
@@ -223,7 +223,7 @@ export function AdminPage() {
                           }
                         }}
                       >
-                        {u.role === "admin" ? "降为用户" : "设为管理员"}
+                        {u.role === "admin" ? tr("降为用户") : tr("设为管理员")}
                       </button>{" "}
                       <button
                         type="button"
@@ -232,9 +232,9 @@ export function AdminPage() {
                           const next = u.status === "active" ? "disabled" : "active";
                           if (
                             await confirmDialog({
-                              title: next === "disabled" ? "禁用用户" : "启用用户",
-                              message: (next === "disabled" ? "禁用" : "启用") + "该用户？",
-                              confirmText: next === "disabled" ? "禁用" : "启用",
+                              title: next === "disabled" ? tr("禁用用户") : tr("启用用户"),
+                              message: next === "disabled" ? tr("禁用该用户？") : tr("启用该用户？"),
+                              confirmText: next === "disabled" ? tr("禁用") : tr("启用"),
                               danger: next === "disabled",
                             })
                           ) {
@@ -242,53 +242,51 @@ export function AdminPage() {
                           }
                         }}
                       >
-                        {u.status === "active" ? "禁用" : "启用"}
+                        {u.status === "active" ? tr("禁用") : tr("启用")}
                       </button>{" "}
                       <button
                         type="button"
                         className="btn ghost sm"
                         onClick={async () => {
                           const raw = await promptDialog({
-                            title: "设置月度 Token 配额",
-                            message: "月度 Token 配额（0 表示不限）：",
-                            label: "配额",
+                            title: tr("设置月度 Token 配额"),
+                            message: tr("月度 Token 配额（0 表示不限）："),
+                            label: tr("配额"),
                             defaultValue: String(u.monthly_token_quota || 0),
                             inputType: "number",
-                            confirmText: "保存",
+                            confirmText: tr("保存"),
                           });
                           if (raw === null) return;
                           const n = Number(raw);
                           if (!isFinite(n) || n < 0) {
-                            toast("请输入非负整数", true);
+                            toast(tr("请输入非负整数"), true);
                             return;
                           }
                           void patchUser(u.id, { monthly_token_quota: Math.floor(n) });
                         }}
                       >
-                        配额
-                      </button>{" "}
+                        {tr("配额")}</button>{" "}
                       <button
                         type="button"
                         className="btn ghost sm"
                         onClick={async () => {
                           const pw = await promptDialog({
-                            title: "重置用户密码",
-                            message: "输入新密码（至少 8 位）：",
-                            label: "新密码",
+                            title: tr("重置用户密码"),
+                            message: tr("输入新密码（至少 8 位）："),
+                            label: tr("新密码"),
                             inputType: "password",
-                            confirmText: "重置密码",
+                            confirmText: tr("重置密码"),
                             required: true,
                           });
                           if (!pw) return;
                           if (pw.length < 8) {
-                            toast("密码至少 8 位", true);
+                            toast(tr("密码至少 8 位"), true);
                             return;
                           }
                           void patchUser(u.id, { password: pw });
                         }}
                       >
-                        改密
-                      </button>
+                        {tr("改密")}</button>
                     </td>
                   </tr>
                 );
@@ -300,19 +298,19 @@ export function AdminPage() {
 
       <div className="panel">
         <div className="panel-head">
-          <h2>审计日志</h2>
-          <span className="muted">最近 {fmtNum(audit.length)} 条</span>
+          <h2>{tr("审计日志")}</h2>
+          <span className="muted">{tr("最近 {n} 条", { n: fmtNum(audit.length) })}</span>
         </div>
         {audit.length ? (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>时间</th>
-                  <th>操作者</th>
-                  <th>动作</th>
-                  <th>对象</th>
-                  <th>详情</th>
+                  <th>{tr("时间")}</th>
+                  <th>{tr("操作者")}</th>
+                  <th>{tr("动作")}</th>
+                  <th>{tr("对象")}</th>
+                  <th>{tr("详情")}</th>
                   <th>IP</th>
                 </tr>
               </thead>
@@ -333,16 +331,19 @@ export function AdminPage() {
             </table>
           </div>
         ) : (
-          <div className="empty">暂无审计记录</div>
+          <div className="empty">{tr("暂无审计记录")}</div>
         )}
       </div>
 
       <div className="panel">
         <div className="panel-head">
-          <h2>运行指标</h2>
+          <h2>{tr("运行指标")}</h2>
           {stats ? (
             <span className="muted">
-              v{stats.version || ""} · 运行 {fmtNum(Math.round((stats.uptime_seconds || 0) / 60))} 分钟
+              {tr("v{version} · 运行 {n} 分钟", {
+                version: stats.version || "",
+                n: fmtNum(Math.round((stats.uptime_seconds || 0) / 60)),
+              })}
             </span>
           ) : null}
         </div>
@@ -355,15 +356,15 @@ export function AdminPage() {
                   <td>{fmtNum(stats.goroutines)}</td>
                 </tr>
                 <tr>
-                  <th>内存分配</th>
+                  <th>{tr("内存分配")}</th>
                   <td>{fmtBytes(stats.memory_alloc_bytes)}</td>
                 </tr>
                 <tr>
-                  <th>内存总量</th>
+                  <th>{tr("内存总量")}</th>
                   <td>{fmtBytes(stats.memory_sys_bytes)}</td>
                 </tr>
                 <tr>
-                  <th>机器人数量</th>
+                  <th>{tr("机器人数量")}</th>
                   <td>{fmtNum(stats.bots)}</td>
                 </tr>
               </tbody>
@@ -371,7 +372,7 @@ export function AdminPage() {
             <pre className="code">{JSON.stringify(stats.metrics || {}, null, 2)}</pre>
           </div>
         ) : (
-          <div className="empty">无法获取运行指标</div>
+          <div className="empty">{tr("无法获取运行指标")}</div>
         )}
       </div>
     </>

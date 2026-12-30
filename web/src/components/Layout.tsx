@@ -1,6 +1,8 @@
+import { getLang, t as tr, toggleLang, useLang } from "../i18n";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  Languages,
   LogOut,
   Menu,
   Moon,
@@ -55,6 +57,7 @@ function useIsMobile(): boolean {
 
 export function Layout({ view, children }: LayoutProps) {
   const { me, user, isAdmin, navigate, logout } = useApp();
+  const lang = useLang();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
@@ -83,8 +86,8 @@ export function Layout({ view, children }: LayoutProps) {
   }, [view]);
 
   useEffect(() => {
-    document.title = `${titleFor(view)} · Magic Bot`;
-  }, [view]);
+    document.title = `${tr(titleFor(view))} · Magic Bot`;
+  }, [view, lang]);
 
   // Global Ctrl/Cmd+K opens the command palette.
   useEffect(() => {
@@ -120,19 +123,19 @@ export function Layout({ view, children }: LayoutProps) {
   const items = NAV.filter((n) => !n.adminOnly || isAdmin);
   const groups = GROUP_ORDER.map((g) => ({
     id: g,
-    label: GROUP_LABELS[g],
+    label: tr(GROUP_LABELS[g]),
     items: items.filter((n) => n.group === g),
   })).filter((g) => g.items.length > 0);
 
   const sidebarClass =
     "sidebar" + (isMobile ? (mobileOpen ? " mobile-open" : "") : collapsed ? " collapsed" : "");
   const showTopToggle = isMobile || collapsed;
-  const displayName = user?.name || user?.email || (me.source === "static" ? "静态密钥会话" : "匿名会话");
+  const displayName = user?.name || user?.email || (me.source === "static" ? tr("静态密钥会话") : tr("匿名会话"));
   const initial = (user?.name || user?.email || "M").slice(0, 1);
 
   return (
     <div className="layout">
-      <aside className={sidebarClass} aria-label="主导航">
+      <aside className={sidebarClass} aria-label={tr("主导航")}>
         <div className="side-head">
           <div className="brand">
             <span className="brand-mark">
@@ -144,8 +147,8 @@ export function Layout({ view, children }: LayoutProps) {
             <button
               type="button"
               className="icon-btn"
-              title="收起侧边栏"
-              aria-label="收起侧边栏"
+              title={tr("收起侧边栏")}
+              aria-label={tr("收起侧边栏")}
               onClick={() => setCollapsed(true)}
             >
               <PanelLeftClose size={16} />
@@ -155,8 +158,7 @@ export function Layout({ view, children }: LayoutProps) {
 
         <button type="button" className="side-new" onClick={startNewChat}>
           <Plus size={16} />
-          新对话
-        </button>
+          {tr("新对话")}</button>
 
         <nav className="nav">
           {groups.map((g) => (
@@ -179,7 +181,7 @@ export function Layout({ view, children }: LayoutProps) {
                     <span className="nav-ico">
                       <Icon size={16} />
                     </span>
-                    {n.label}
+                    {tr(n.label)}
                   </button>
                 );
               })}
@@ -197,8 +199,8 @@ export function Layout({ view, children }: LayoutProps) {
             <button
               type="button"
               className="icon-btn"
-              title="退出登录"
-              aria-label="退出登录"
+              title={tr("退出登录")}
+              aria-label={tr("退出登录")}
               onClick={() => void logout()}
             >
               <LogOut size={15} />
@@ -219,8 +221,8 @@ export function Layout({ view, children }: LayoutProps) {
               <button
                 type="button"
                 className="icon-btn"
-                title={isMobile ? "打开导航" : "展开侧边栏"}
-                aria-label={isMobile ? "打开导航" : "展开侧边栏"}
+                title={isMobile ? tr("打开导航") : tr("展开侧边栏")}
+                aria-label={isMobile ? tr("打开导航") : tr("展开侧边栏")}
                 onClick={() => {
                   if (isMobile) {
                     setMobileOpen((v) => !v);
@@ -232,26 +234,35 @@ export function Layout({ view, children }: LayoutProps) {
                 {isMobile ? <Menu size={17} /> : <PanelLeftOpen size={16} />}
               </button>
             ) : null}
-            <h1>{titleFor(view)}</h1>
+            <h1>{tr(titleFor(view))}</h1>
           </div>
           <div className="topbar-right">
             <button
               type="button"
               className="topbar-search"
-              title="搜索页面或操作（Ctrl+K）"
-              aria-label="搜索页面或操作"
+              title={tr("搜索页面或操作（Ctrl+K）")}
+              aria-label={tr("搜索页面或操作")}
               onClick={() => setPaletteOpen(true)}
             >
               <Search size={14} aria-hidden="true" />
-              <span>搜索…</span>
+              <span>{tr("搜索…")}</span>
               <kbd>Ctrl K</kbd>
+            </button>
+            <button
+              type="button"
+              className="icon-btn lang-btn"
+              title={getLang() === "zh" ? "Switch to English" : "切换到中文"}
+              aria-label={getLang() === "zh" ? "Switch to English" : "切换到中文"}
+              onClick={() => toggleLang()}
+            >
+              <Languages size={16} />
             </button>
             <NotificationBell />
             <button
               type="button"
               className="icon-btn"
-              title={theme === "dark" ? "切换到浅色" : "切换到深色"}
-              aria-label="切换主题"
+              title={theme === "dark" ? tr("切换到浅色") : tr("切换到深色")}
+              aria-label={tr("切换主题")}
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             >
               {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}

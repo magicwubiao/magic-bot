@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
@@ -93,8 +94,8 @@ export function UsagePage() {
     };
   }, [days, allUsers, isAdmin, tick]);
 
-  if (error) return <div className="error-box">加载失败：{error}</div>;
-  if (!summary) return <div className="loading">加载中…</div>;
+  if (error) return <div className="error-box">{tr("加载失败：{error}", { error })}</div>;
+  if (!summary) return <div className="loading">{tr("加载中…")}</div>;
 
   const t = summary.totals || {};
   const daily = summary.daily || [];
@@ -105,7 +106,7 @@ export function UsagePage() {
 
   async function saveOverride() {
     if (!ovModel.trim()) {
-      setError("请输入模型名称");
+      setError(tr("请输入模型名称"));
       return;
     }
     try {
@@ -121,16 +122,16 @@ export function UsagePage() {
       setOvCompletion("");
       setTick((t) => t + 1);
     } catch (err) {
-      setError("保存单价失败：" + errMsg(err));
+      setError(tr("保存单价失败：{error}", { error: errMsg(err) }));
     }
   }
 
   async function removeOverride(model: string) {
     if (
       !(await confirmDialog({
-        title: "删除单价覆盖",
-        message: "删除模型 " + model + " 的单价覆盖？",
-        confirmText: "删除",
+        title: tr("删除单价覆盖"),
+        message: tr("删除模型 {model} 的单价覆盖？", { model: model }),
+        confirmText: tr("删除"),
         danger: true,
       }))
     )
@@ -139,23 +140,23 @@ export function UsagePage() {
       await api("/api/pricing/" + encodeURIComponent(model), { method: "DELETE" });
       setTick((t) => t + 1);
     } catch (err) {
-      setError("删除单价失败：" + errMsg(err));
+      setError(tr("删除单价失败：{error}", { error: errMsg(err) }));
     }
   }
 
   function breakdown(rows: BreakdownRow[] | undefined, title: string) {
-    if (!rows || !rows.length) return <div className="empty">暂无数据</div>;
+    if (!rows || !rows.length) return <div className="empty">{tr("暂无数据")}</div>;
     return (
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
               <th>{title}</th>
-              <th>请求</th>
-              <th>输入 Tokens</th>
-              <th>输出 Tokens</th>
-              <th>总 Tokens</th>
-              <th>费用</th>
+              <th>{tr("请求")}</th>
+              <th>{tr("输入 Tokens")}</th>
+              <th>{tr("输出 Tokens")}</th>
+              <th>{tr("总 Tokens")}</th>
+              <th>{tr("费用")}</th>
             </tr>
           </thead>
           <tbody>
@@ -182,11 +183,11 @@ export function UsagePage() {
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="inline-form" style={{ margin: 0, alignItems: "flex-end" }}>
           <div className="field small" style={{ flex: "0 0 150px" }}>
-            <label>统计区间</label>
+            <label>{tr("统计区间")}</label>
             <select value={days} onChange={(e) => setDays(Number(e.target.value) || 30)}>
               {[7, 30, 90].map((d) => (
                 <option key={d} value={d}>
-                  近 {d} 天
+                  {tr("近 {n} 天", { n: d })}
                 </option>
               ))}
             </select>
@@ -198,8 +199,7 @@ export function UsagePage() {
                 checked={allUsers}
                 onChange={(e) => setAllUsers(e.target.checked)}
               />
-              查看全部用户
-            </label>
+              {tr("查看全部用户")}</label>
           ) : null}
           <span className="muted" style={{ paddingBottom: 8 }}>
             {summary.from || ""} ~ {summary.to || ""}
@@ -209,33 +209,36 @@ export function UsagePage() {
 
       <div className="cards">
         <div className="card">
-          <div className="k">请求数</div>
+          <div className="k">{tr("请求数")}</div>
           <div className="v">{fmtNum(t.requests)}</div>
-          <div className="sub">错误 {fmtNum(t.errors)}</div>
+          <div className="sub">{tr("错误 {n}", { n: fmtNum(t.errors) })}</div>
         </div>
         <div className="card">
-          <div className="k">总 Tokens</div>
+          <div className="k">{tr("总 Tokens")}</div>
           <div className="v">{fmtNum(t.total_tokens)}</div>
           <div className="sub">
-            输入 {fmtNum(t.prompt_tokens)} / 输出 {fmtNum(t.completion_tokens)}
+            {tr("输入 {input} / 输出 {output}", {
+              input: fmtNum(t.prompt_tokens),
+              output: fmtNum(t.completion_tokens),
+            })}
           </div>
         </div>
         <div className="card">
-          <div className="k">费用</div>
+          <div className="k">{tr("费用")}</div>
           <div className="v">{fmtUSD(t.cost_usd)}</div>
-          <div className="sub">后台记账 {fmtNum(t.cost_micros)} μ$</div>
+          <div className="sub">{tr("后台记账 {n} μ$", { n: fmtNum(t.cost_micros) })}</div>
         </div>
         <div className="card">
-          <div className="k">当月 Tokens</div>
+          <div className="k">{tr("当月 Tokens")}</div>
           <div className="v">{fmtNum(monthTokens)}</div>
-          <div className="sub">{quota > 0 ? `配额 ${fmtNum(quota)}（${pct}%）` : "未设配额"}</div>
+          <div className="sub">{quota > 0 ? tr("配额 {quota}（{pct}%）", { quota: fmtNum(quota), pct }) : tr("未设配额")}</div>
         </div>
       </div>
 
       {quota > 0 ? (
         <div className="panel" style={{ marginBottom: 16 }}>
           <div className="panel-head" style={{ marginBottom: 4 }}>
-            <h2>当月配额使用</h2>
+            <h2>{tr("当月配额使用")}</h2>
             <span className="muted">
               {fmtNum(monthTokens)} / {fmtNum(quota)}
             </span>
@@ -249,51 +252,51 @@ export function UsagePage() {
       <div className="two-col" style={{ marginBottom: 16 }}>
         <div className="panel">
           <div className="panel-head">
-            <h2>每日 Tokens</h2>
+            <h2>{tr("每日 Tokens")}</h2>
           </div>
-          <BarChart daily={daily} field="total_tokens" label="每日 Tokens" />
+          <BarChart daily={daily} field="total_tokens" label={tr("每日 Tokens")} />
         </div>
         <div className="panel">
           <div className="panel-head">
-            <h2>每日费用</h2>
+            <h2>{tr("每日费用")}</h2>
           </div>
-          <BarChart daily={daily} field="cost_usd" money color="#7a5cff" label="每日费用" />
+          <BarChart daily={daily} field="cost_usd" money color="#7a5cff" label={tr("每日费用")} />
         </div>
       </div>
 
       <div className="two-col" style={{ marginBottom: 16 }}>
         <div className="panel">
           <div className="panel-head">
-            <h2>按模型</h2>
+            <h2>{tr("按模型")}</h2>
           </div>
-          {breakdown(summary.by_model, "模型")}
+          {breakdown(summary.by_model, tr("模型"))}
         </div>
         <div className="panel">
           <div className="panel-head">
-            <h2>按机器人 / 来源</h2>
+            <h2>{tr("按机器人 / 来源")}</h2>
           </div>
-          {breakdown(summary.by_bot, "来源")}
+          {breakdown(summary.by_bot, tr("来源"))}
         </div>
       </div>
 
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="panel-head">
-          <h2>最近调用明细</h2>
-          <span className="muted">最多 50 条</span>
+          <h2>{tr("最近调用明细")}</h2>
+          <span className="muted">{tr("最多 50 条")}</span>
         </div>
         {events.length ? (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>时间</th>
-                  <th>来源</th>
-                  <th>模型</th>
+                  <th>{tr("时间")}</th>
+                  <th>{tr("来源")}</th>
+                  <th>{tr("模型")}</th>
                   <th>Tokens</th>
-                  <th>费用</th>
-                  <th>结果</th>
-                  <th>耗时</th>
-                  <th>请求 ID</th>
+                  <th>{tr("费用")}</th>
+                  <th>{tr("结果")}</th>
+                  <th>{tr("耗时")}</th>
+                  <th>{tr("请求 ID")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -321,23 +324,23 @@ export function UsagePage() {
             </table>
           </div>
         ) : (
-          <div className="empty">暂无调用记录</div>
+          <div className="empty">{tr("暂无调用记录")}</div>
         )}
       </div>
 
       <div className="panel">
         <div className="panel-head">
-          <h2>计费单价</h2>
-          <span className="muted">每百万 Token（USD）</span>
+          <h2>{tr("计费单价")}</h2>
+          <span className="muted">{tr("每百万 Token（USD）")}</span>
         </div>
         {params.length ? (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>模型</th>
-                  <th>输入 / 百万</th>
-                  <th>输出 / 百万</th>
+                  <th>{tr("模型")}</th>
+                  <th>{tr("输入 / 百万")}</th>
+                  <th>{tr("输出 / 百万")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -355,23 +358,23 @@ export function UsagePage() {
             </table>
           </div>
         ) : (
-          <div className="empty">未配置计费单价（config.json 的 pricing 字段）</div>
+          <div className="empty">{tr("未配置计费单价（config.json 的 pricing 字段）")}</div>
         )}
         {isAdmin ? (
           <>
             <div className="panel-head" style={{ marginTop: 18 }}>
-              <h2>数据库单价覆盖</h2>
-              <span className="muted">覆盖 config.json 与网关记账单价</span>
+              <h2>{tr("数据库单价覆盖")}</h2>
+              <span className="muted">{tr("覆盖 config.json 与网关记账单价")}</span>
             </div>
             {overrides.length ? (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>模型</th>
-                      <th>输入 / 百万</th>
-                      <th>输出 / 百万</th>
-                      <th>操作</th>
+                      <th>{tr("模型")}</th>
+                      <th>{tr("输入 / 百万")}</th>
+                      <th>{tr("输出 / 百万")}</th>
+                      <th>{tr("操作")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -382,8 +385,7 @@ export function UsagePage() {
                         <td>${Number(o.completion_per_million || 0).toFixed(2)}</td>
                         <td>
                           <button type="button" className="btn danger sm" onClick={() => void removeOverride(o.model)}>
-                            删除
-                          </button>
+                            {tr("删除")}</button>
                         </td>
                       </tr>
                     ))}
@@ -391,24 +393,23 @@ export function UsagePage() {
                 </table>
               </div>
             ) : (
-              <div className="empty">还没有覆盖项</div>
+              <div className="empty">{tr("还没有覆盖项")}</div>
             )}
             <div className="inline-form" style={{ marginTop: 10 }}>
               <div className="field small">
-                <label>模型</label>
+                <label>{tr("模型")}</label>
                 <input value={ovModel} onChange={(e) => setOvModel(e.target.value)} placeholder="gpt-4o-mini" />
               </div>
               <div className="field small">
-                <label>输入单价 / 百万（USD）</label>
+                <label>{tr("输入单价 / 百万（USD）")}</label>
                 <input value={ovPrompt} onChange={(e) => setOvPrompt(e.target.value)} placeholder="0.15" />
               </div>
               <div className="field small">
-                <label>输出单价 / 百万（USD）</label>
+                <label>{tr("输出单价 / 百万（USD）")}</label>
                 <input value={ovCompletion} onChange={(e) => setOvCompletion(e.target.value)} placeholder="0.60" />
               </div>
               <button type="button" className="btn" onClick={() => void saveOverride()}>
-                保存覆盖
-              </button>
+                {tr("保存覆盖")}</button>
             </div>
           </>
         ) : null}
