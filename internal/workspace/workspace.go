@@ -37,6 +37,29 @@ type Workspace struct {
 	Logger    *slog.Logger
 	client    *http.Client
 	jar       *cookiejar.Jar
+
+	sandboxMode  string // "", "auto", "none", "bwrap", "firejail"
+	browserPath  string // optional headless browser executable override
+	allowPrivate bool   // allow browser_open to reach private/loopback hosts
+}
+
+// SetSandboxMode configures the shell sandbox preference (see sandbox.go).
+func (w *Workspace) SetSandboxMode(mode string) { w.sandboxMode = mode }
+
+// SetBrowserPath overrides the headless browser executable used for rendering.
+func (w *Workspace) SetBrowserPath(path string) { w.browserPath = path }
+
+// SetAllowPrivateHosts allows browser_open to reach private/loopback hosts,
+// mirroring bots.<name>.allow_private_hosts for the web tools. Call it once at
+// startup, before the workspace is used.
+func (w *Workspace) SetAllowPrivateHosts(allow bool) {
+	if w.allowPrivate == allow {
+		return
+	}
+	w.allowPrivate = allow
+	c := tool.NewSafeHTTPClient(25*time.Second, allow)
+	c.Jar = w.jar
+	w.client = c
 }
 
 // New creates the workspace directory and a browser client with a persistent
@@ -54,7 +77,8 @@ func New(root string, allowExec bool, logger *slog.Logger) (*Workspace, error) {
 	}
 	jar, _ := cookiejar.New(nil)
 	w := &Workspace{Root: abs, AllowExec: allowExec, Logger: logger, jar: jar}
-	w.client = &http.Client{Timeout: 25 * time.Second, Jar: jar}
+	w.client = tool.NewSafeHTTPClient(25*time.Second, false)
+	w.client.Jar = jar
 	w.loadCookies()
 	return w, nil
 }
@@ -411,7 +435,12 @@ func (w *Workspace) execTool() tool.Tool {
 			if runtime.GOOS == "windows" {
 				cmd = exec.CommandContext(runCtx, "cmd", "/C", cmdline)
 			} else {
-				cmd = exec.CommandContext(runCtx, "/bin/sh", "-c", cmdline)
+				bin, args, kind := wrapSandboxCommand(w.sandboxMode, w.Root, dir, cmdline)
+				if kind != "" {
+					cmd = exec.CommandContext(runCtx, bin, args...)
+				} else {
+					cmd = exec.CommandContext(runCtx, "/bin/sh", "-c", cmdline)
+				}
 			}
 			cmd.Dir = dir
 			cmd.Env = append(os.Environ(), "MAGICBOT_WORKSPACE="+w.Root, "HOME="+w.Root)
@@ -462,12 +491,13 @@ var (
 )
 
 func (w *Workspace) browserTool() tool.Tool {
-	return tool.NewFuncTool("browser_open", "用持久化浏览器会话打开一个网页：保存并复用 Cookie（登录态），返回标题、正文文本和页面链接。适合需要登录态或交互式阅读的站点（仅 GET 导航，无法执行 JS）。",
-		json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"},"max_chars":{"type":"integer"}},"required":["url"]}`),
+	return tool.NewFuncTool("browser_open", "用持久化浏览器会话打开一个网页：保存并复用 Cookie（登录态），返回标题、正文文本和页面链接。默认检测到前端渲染页面（含脚本的 SPA）时使用无头 Chrome/Edge 执行 JavaScript 后提取渲染后的 DOM（render=true 可强制渲染）。",
+		json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"},"max_chars":{"type":"integer"},"render":{"type":"boolean","description":"强制使用无头浏览器执行 JavaScript 后返回渲染结果"}},"required":["url"]}`),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct {
 				URL      string `json:"url"`
 				MaxChars int    `json:"max_chars"`
+				Render   bool   `json:"render"`
 			}
 			if err := decode(args, &in); err != nil {
 				return "", err
@@ -475,6 +505,11 @@ func (w *Workspace) browserTool() tool.Tool {
 			u, err := url.Parse(strings.TrimSpace(in.URL))
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return "", fmt.Errorf("invalid url (http/https required)")
+			}
+			if !w.allowPrivate {
+				if err := tool.ValidateHost(ctx, u.Hostname()); err != nil {
+					return "", err
+				}
 			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 			if err != nil {
@@ -497,6 +532,18 @@ func (w *Workspace) browserTool() tool.Tool {
 				return "", fmt.Errorf("HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 			}
 			raw := string(body)
+			renderedNote := ""
+			if in.Render || hasRenderableScripts(raw) {
+				if dom, rerr := w.renderHeadless(ctx, u.String()); rerr == nil {
+					raw = dom
+					renderedNote = "Rendered: headless browser (JavaScript executed)\n"
+				} else if in.Render {
+					if w.Logger != nil {
+						w.Logger.Warn("headless render failed, using static html", "url", u.String(), "err", rerr)
+					}
+					renderedNote = "Rendered: static HTML (headless browser unavailable)\n"
+				}
+			}
 			limit := in.MaxChars
 			if limit <= 0 || limit > 15000 {
 				limit = 6000
@@ -527,7 +574,7 @@ func (w *Workspace) browserTool() tool.Tool {
 			if title != "" {
 				fmt.Fprintf(&b, "Title: %s\n", title)
 			}
-			fmt.Fprintf(&b, "URL: %s\n\n%s", resp.Request.URL.String(), text)
+			fmt.Fprintf(&b, "%sURL: %s\n\n%s", renderedNote, resp.Request.URL.String(), text)
 			if len(links) > 0 {
 				b.WriteString("\n\nLinks:\n")
 				seen := map[string]bool{}

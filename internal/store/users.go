@@ -307,3 +307,18 @@ func (d *DB) APIKeyByHash(ctx context.Context, hash string) (*APIKey, *User, err
 func (d *DB) TouchAPIKey(ctx context.Context, id int64) {
 	_, _ = d.ExecContext(ctx, `UPDATE api_keys SET last_used_at = ? WHERE id = ?`, formatTime(d.now()), id)
 }
+
+// SetUserEmail updates a user's email address (caller normalizes it).
+func (d *DB) SetUserEmail(ctx context.Context, id int64, email string) error {
+	res, err := d.ExecContext(ctx, `UPDATE users SET email = ?, updated_at = ? WHERE id = ?`, email, formatTime(d.now().UTC()), id)
+	if err != nil {
+		if isUniqueErr(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

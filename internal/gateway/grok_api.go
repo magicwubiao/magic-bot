@@ -75,6 +75,9 @@ func (s *HTTPServer) registerGrokRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/billing/subscription", s.auth(s.handleSubscription))
 	mux.HandleFunc("/api/billing/orders", s.auth(s.handleBillingOrders))
 	mux.HandleFunc("/api/billing/orders/", s.auth(s.handleBillingOrderByID))
+	mux.HandleFunc("/api/billing/invoices", s.auth(s.handleInvoices))
+	mux.HandleFunc("/api/billing/invoices/", s.auth(s.handleInvoiceByID))
+	mux.HandleFunc("/api/billing/payment/webhook", s.handlePaymentWebhook)
 	mux.HandleFunc("/api/team", s.auth(s.handleTeam))
 	mux.HandleFunc("/api/team/members", s.auth(s.handleTeamMembers))
 	mux.HandleFunc("/api/team/members/", s.auth(s.handleTeamMemberByID))
@@ -85,6 +88,9 @@ func (s *HTTPServer) registerGrokRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/auth/providers", s.handleAuthProviders)
 	mux.HandleFunc("/api/auth/oidc/start", s.handleOIDCStart)
 	mux.HandleFunc("/api/auth/oidc/callback", s.handleOIDCCallback)
+	mux.HandleFunc("/api/auth/saml/metadata", s.handleSAMLMetadata)
+	mux.HandleFunc("/api/auth/saml/start", s.handleSAMLStart)
+	mux.HandleFunc("/api/auth/saml/acs", s.handleSAMLACS)
 }
 
 func (s *HTTPServer) publicBase(r *http.Request) string {
@@ -1860,9 +1866,16 @@ func (s *HTTPServer) handleAuthProviders(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	resp := map[string]any{"password": true, "sso": map[string]any{"enabled": false}}
+	resp := map[string]any{"password": true, "sso": map[string]any{"enabled": false}, "saml": map[string]any{"enabled": false}}
 	if s.opts.OIDC != nil && s.opts.OIDC.Enabled() {
 		resp["sso"] = map[string]any{"enabled": true, "label": s.opts.OIDC.Label(), "login_url": "/api/auth/oidc/start"}
+	}
+	if s.samlProviderEnabled() {
+		label := strings.TrimSpace(s.opts.SAML.Label)
+		if label == "" {
+			label = "SAML 单点登录"
+		}
+		resp["saml"] = map[string]any{"enabled": true, "label": label, "login_url": "/api/auth/saml/start"}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

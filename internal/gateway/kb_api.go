@@ -144,6 +144,7 @@ func (s *HTTPServer) handleKBOne(w http.ResponseWriter, r *http.Request, p *Prin
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
+		s.kb.Invalidate()
 		s.audit(r, p, "kb.delete", "kb:"+kb.Name, "")
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
@@ -307,6 +308,7 @@ func (s *HTTPServer) handleKBDocumentDelete(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
+	s.kb.Invalidate()
 	s.audit(r, p, "kb.document.delete", "kb:"+kb.Name, "doc="+strconv.FormatInt(docID, 10))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

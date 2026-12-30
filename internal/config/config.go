@@ -56,6 +56,26 @@ type Config struct {
 	Billing BillingConfig `json:"billing,omitempty"`
 	// SSO configures OpenID Connect single sign-on.
 	SSO SSOConfig `json:"sso,omitempty"`
+	// Sandbox configures OS-level sandboxing and the headless browser.
+	Sandbox SandboxConfig `json:"sandbox,omitempty"`
+	// SCIM configures the SCIM 2.0 user provisioning API.
+	SCIM SCIMConfig `json:"scim,omitempty"`
+}
+
+// SCIMConfig configures the SCIM 2.0 provisioning API (Bearer token auth).
+type SCIMConfig struct {
+	Enabled bool   `json:"enabled,omitempty"`
+	Token   string `json:"token,omitempty"`
+}
+
+// SandboxConfig configures shell_exec isolation and headless rendering.
+type SandboxConfig struct {
+	// Mode selects the shell sandbox: "auto" (default; bwrap/firejail when
+	// available), "none", "bwrap" or "firejail".
+	Mode string `json:"mode,omitempty"`
+	// Browser overrides the headless browser executable used by browser_open
+	// (e.g. C://Program Files\Google\Chrome\Application\chrome.exe).
+	Browser string `json:"browser,omitempty"`
 }
 
 // ProviderConfig describes one OpenAI-compatible chat completion endpoint.
@@ -166,7 +186,7 @@ type MCPServerConfig struct {
 	Env     map[string]string `json:"env,omitempty"`
 	// URL enables Streamable-HTTP transport instead of stdio.
 	URL       string            `json:"url,omitempty"`
-	Transport string            `json:"transport,omitempty"` // "stdio" (default) | "http"
+	Transport string            `json:"transport,omitempty"` // "stdio" (default) | "http" | "sse"
 	Headers   map[string]string `json:"headers,omitempty"`
 }
 
@@ -211,6 +231,25 @@ type BillingConfig struct {
 	Plans []PlanConfig `json:"plans,omitempty"`
 	// DefaultPlan is assigned to new users (default "free").
 	DefaultPlan string `json:"default_plan,omitempty"`
+	// Payment configures the online payment gateway for paid plan orders.
+	Payment PaymentConfig `json:"payment,omitempty"`
+}
+
+// PaymentConfig configures online payment (currently Stripe Checkout).
+type PaymentConfig struct {
+	// Provider is "stripe" (empty disables online payment).
+	Provider string `json:"provider,omitempty"`
+	// SecretKey is the Stripe secret API key (sk_...).
+	SecretKey string `json:"secret_key,omitempty"`
+	// WebhookSecret verifies Stripe-Signature on /api/billing/payment/webhook.
+	WebhookSecret string `json:"webhook_secret,omitempty"`
+	// Currency is the ISO currency code (default "usd").
+	Currency string `json:"currency,omitempty"`
+	// APIBase overrides the Stripe API origin (default https://api.stripe.com).
+	APIBase string `json:"api_base,omitempty"`
+	// SuccessURL / CancelURL are where Stripe Checkout returns the customer.
+	SuccessURL string `json:"success_url,omitempty"`
+	CancelURL  string `json:"cancel_url,omitempty"`
 }
 
 // PlanConfig describes one subscription plan.
@@ -236,6 +275,30 @@ type SSOConfig struct {
 	AllowedDomains []string `json:"allowed_domains,omitempty"`
 	// Label is shown on the login page.
 	Label string `json:"label,omitempty"`
+	// SAML configures SAML 2.0 SP login (HTTP-Redirect request, HTTP-POST
+	// response).
+	SAML SAMLConfig `json:"saml,omitempty"`
+}
+
+// SAMLConfig configures a SAML 2.0 service provider.
+type SAMLConfig struct {
+	Enabled     bool   `json:"enabled,omitempty"`
+	IdPSSOURL   string `json:"idp_sso_url,omitempty"`
+	IdPEntityID string `json:"idp_entity_id,omitempty"`
+	// IdPCertificate is the IdP signing certificate in PEM or base64 DER form.
+	IdPCertificate string `json:"idp_certificate,omitempty"`
+	// EntityID is this SP's entity id (defaults to <public_url>/api/auth/saml/metadata).
+	EntityID string `json:"entity_id,omitempty"`
+	// ACSURL overrides the Assertion Consumer Service URL.
+	ACSURL string `json:"acs_url,omitempty"`
+	// NameIDFormat sets Format in AuthnRequest (default unspecified).
+	NameIDFormat   string   `json:"name_id_format,omitempty"`
+	AttributeEmail string   `json:"attribute_email,omitempty"` // default "email" then NameID
+	AttributeName  string   `json:"attribute_name,omitempty"`  // default "displayName" / "name"
+	AutoProvision  *bool    `json:"auto_provision,omitempty"`
+	DefaultRole    string   `json:"default_role,omitempty"`
+	AllowedDomains []string `json:"allowed_domains,omitempty"`
+	Label          string   `json:"label,omitempty"`
 }
 
 // AutoProvisionEnabled reports whether unknown SSO users are created on first login.
@@ -255,6 +318,30 @@ type EmailConfig struct {
 	// Bots maps bot names to their email addresses (also settable per bot as
 	// bots.<name>.email_address).
 	Bots map[string]string `json:"bots,omitempty"`
+	// VerifyInbound enables SPF/DKIM/DMARC verification of inbound mail
+	// (default true).
+	VerifyInbound *bool `json:"verify_inbound,omitempty"`
+	// AuthPolicy is "annotate" (default) or "reject" (drop mail that fails
+	// DMARC when VerifyInbound is enabled).
+	AuthPolicy string `json:"auth_policy,omitempty"`
+	// DNSResolver overrides the DNS server used for authentication lookups
+	// (e.g. "1.1.1.1:53"); empty uses the system resolver.
+	DNSResolver string `json:"dns_resolver,omitempty"`
+	// DKIMDomain / DKIMSelector / DKIMPrivateKey enable outbound DKIM signing.
+	// DKIMPrivateKey accepts PEM text, a file path, or a ${ENV} reference.
+	DKIMDomain     string `json:"dkim_domain,omitempty"`
+	DKIMSelector   string `json:"dkim_selector,omitempty"`
+	DKIMPrivateKey string `json:"dkim_private_key,omitempty"`
+}
+
+// VerifyInboundEnabled reports whether inbound SPF/DKIM/DMARC checks run.
+func (e EmailConfig) VerifyInboundEnabled() bool {
+	return e.VerifyInbound == nil || *e.VerifyInbound
+}
+
+// AuthReject reports whether inbound mail failing DMARC should be dropped.
+func (e EmailConfig) AuthReject() bool {
+	return strings.EqualFold(strings.TrimSpace(e.AuthPolicy), "reject")
 }
 
 // SafetyConfig configures content filtering.
@@ -262,6 +349,27 @@ type SafetyConfig struct {
 	// BannedWords blocks messages (and replies) containing any of these
 	// substrings, case-insensitively.
 	BannedWords []string `json:"banned_words,omitempty"`
+	// PromptInjection enables prompt-injection heuristics and external-content
+	// isolation (default true).
+	PromptInjection *bool `json:"prompt_injection,omitempty"`
+	// InjectionAction is "warn" (default: annotate and continue) or "block".
+	InjectionAction string `json:"injection_action,omitempty"`
+	// IsolateToolOutput wraps tool results in untrusted-data delimiters
+	// (default true).
+	IsolateToolOutput *bool `json:"isolate_tool_output,omitempty"`
+}
+
+// InjectionEnabled reports whether prompt-injection defenses are active.
+func (s SafetyConfig) InjectionEnabled() bool { return s.PromptInjection == nil || *s.PromptInjection }
+
+// InjectionBlocks reports whether detected injections block the turn.
+func (s SafetyConfig) InjectionBlocks() bool {
+	return strings.EqualFold(strings.TrimSpace(s.InjectionAction), "block")
+}
+
+// IsolateEnabled reports whether tool output is isolated as untrusted data.
+func (s SafetyConfig) IsolateEnabled() bool {
+	return s.IsolateToolOutput == nil || *s.IsolateToolOutput
 }
 
 // TimeInjected reports whether the current time is added to the system prompt.
@@ -686,9 +794,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("config: default_bot %q is not defined in bots", c.DefaultBot)
 	}
 	for name, srv := range c.MCPServers {
-		if srv.Transport == "http" {
+		if srv.Transport == "http" || srv.Transport == "sse" {
 			if srv.URL == "" {
-				return fmt.Errorf("config: mcp_servers.%s requires url for http transport", name)
+				return fmt.Errorf("config: mcp_servers.%s requires url for %s transport", name, srv.Transport)
 			}
 		} else if srv.Command == "" {
 			return fmt.Errorf("config: mcp_servers.%s requires command", name)

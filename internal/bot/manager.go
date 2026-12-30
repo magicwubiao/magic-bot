@@ -52,6 +52,15 @@ func (m *Manager) AddProvider(p ProviderInfo) {
 	m.providers[p.Name] = p
 }
 
+// SetPromptGuard applies prompt-injection defenses to every registered bot.
+func (m *Manager) SetPromptGuard(enabled, block, isolate bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, b := range m.bots {
+		b.SetPromptGuard(enabled, block, isolate)
+	}
+}
+
 // SetBannedWords applies the content filter to every registered bot.
 func (m *Manager) SetBannedWords(words []string) {
 	m.mu.RLock()

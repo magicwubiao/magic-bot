@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -42,6 +44,17 @@ type Service struct {
 	embedder  Embedder
 	embedName string
 	log       *slog.Logger
+
+	mu    sync.Mutex
+	cache map[string]*searchCacheEntry
+}
+
+// searchCacheEntry caches the chunks and ANN index of a set of knowledge
+// bases to avoid reloading every embedding from SQLite on each query.
+type searchCacheEntry struct {
+	builtAt time.Time
+	chunks  []store.KBChunk
+	index   *vectorIndex
 }
 
 // New creates a knowledge base service. embedder may be nil; in that case
@@ -50,7 +63,18 @@ func New(db *store.DB, embedder Embedder, embeddingModel string, logger *slog.Lo
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{db: db, embedder: embedder, embedName: strings.TrimSpace(embeddingModel), log: logger}
+	return &Service{db: db, embedder: embedder, embedName: strings.TrimSpace(embeddingModel), log: logger, cache: map[string]*searchCacheEntry{}}
+}
+
+// Invalidate drops cached search indexes; call after documents or knowledge
+// bases are deleted so the next query rebuilds from SQLite.
+func (s *Service) Invalidate() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.cache = map[string]*searchCacheEntry{}
+	s.mu.Unlock()
 }
 
 // HasEmbeddings reports whether semantic vectors are produced on ingest.
@@ -115,6 +139,7 @@ func (s *Service) AddDocument(ctx context.Context, kbID int64, title, mime, cont
 	if _, err := s.db.AddDocument(ctx, doc, chunks, vectors); err != nil {
 		return nil, err
 	}
+	s.Invalidate()
 	return doc, nil
 }
 
@@ -180,13 +205,27 @@ func (s *Service) Search(ctx context.Context, kbNames []string, query string, to
 		ids = append(ids, k.ID)
 		names[k.ID] = k.Name
 	}
-	chunks, err := s.db.KBChunks(ctx, ids)
-	if err != nil {
-		return nil, err
+	cacheKey := buildCacheKey(ids)
+	s.mu.Lock()
+	ce := s.cache[cacheKey]
+	s.mu.Unlock()
+	if ce == nil || time.Since(ce.builtAt) > 2*time.Minute {
+		chunks, err := s.db.KBChunks(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		if len(chunks) == 0 {
+			return nil, nil
+		}
+		ce = &searchCacheEntry{builtAt: time.Now(), chunks: chunks, index: buildVectorIndex(chunks)}
+		s.mu.Lock()
+		if s.cache == nil {
+			s.cache = map[string]*searchCacheEntry{}
+		}
+		s.cache[cacheKey] = ce
+		s.mu.Unlock()
 	}
-	if len(chunks) == 0 {
-		return nil, nil
-	}
+	chunks := ce.chunks
 	var qvec []float32
 	if s.HasEmbeddings() {
 		if vecs, err := s.embedder.Embed(ctx, []string{query}); err == nil && len(vecs) == 1 {
@@ -196,18 +235,67 @@ func (s *Service) Search(ctx context.Context, kbNames []string, query string, to
 		}
 	}
 	qterms := terms(query)
-	hits := make([]Hit, 0)
-	for _, c := range chunks {
-		lex := lexicalScore(qterms, c.Content, c.DocTitle)
+	lexScores := make([]float64, len(chunks))
+	if len(qterms) > 0 {
+		for i := range chunks {
+			lexScores[i] = lexicalScore(qterms, chunks[i].Content, chunks[i].DocTitle)
+		}
+	}
+
+	// ANN candidates from the vector index (when a compatible query vector is
+	// available). Lexical leaders are always added so hybrid ranking still
+	// rescues exact keyword matches that ANN missed.
+	vecScores := map[int]float64{}
+	if ce.index != nil && len(qvec) == ce.index.dims {
+		if qn, ok := normalizeVec(qvec); ok {
+			annTop := topK * 8
+			if annTop < 64 {
+				annTop = 64
+			}
+			for _, e := range ce.index.search(qn, annTop) {
+				if e.score < 0 {
+					e.score = 0
+				}
+				vecScores[e.chunkIdx] = e.score
+			}
+		}
+	}
+	candidates := make(map[int]struct{}, len(vecScores)+topK*4)
+	for i := range vecScores {
+		candidates[i] = struct{}{}
+	}
+	if len(lexScores) > 0 {
+		type lexItem struct {
+			idx   int
+			score float64
+		}
+		lead := make([]lexItem, 0)
+		for i, lx := range lexScores {
+			if lx > 0 {
+				lead = append(lead, lexItem{idx: i, score: lx})
+			}
+		}
+		lexTop := topK * 4
+		if lexTop < 20 {
+			lexTop = 20
+		}
+		if len(lead) > lexTop {
+			sort.SliceStable(lead, func(i, j int) bool { return lead[i].score > lead[j].score })
+			lead = lead[:lexTop]
+		}
+		for _, l := range lead {
+			candidates[l.idx] = struct{}{}
+		}
+	}
+
+	hits := make([]Hit, 0, len(candidates))
+	for idx := range candidates {
+		c := chunks[idx]
+		lex := lexScores[idx]
+		vec, hasVec := vecScores[idx]
 		var score float64
 		mode := ""
-		if len(qvec) > 0 && len(c.Embedding) == len(qvec) {
-			vec := store.Cosine(qvec, c.Embedding)
-			if vec < 0 {
-				vec = 0
-			}
-			// Hybrid re-rank: semantic similarity dominates while exact term
-			// overlap boosts relevant chunks and rescues weak vectors.
+		if hasVec {
 			score = 0.7*vec + 0.3*lex
 			mode = "vector"
 		} else if lex > 0 {
@@ -227,6 +315,15 @@ func (s *Service) Search(ctx context.Context, kbNames []string, query string, to
 		hits = hits[:topK]
 	}
 	return hits, nil
+}
+
+func buildCacheKey(ids []int64) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ",")
 }
 
 // lexicalScore measures query-term coverage of a chunk (0..1).

@@ -40,9 +40,6 @@ func RemindTools(sched *schedule.Scheduler) []Tool {
 			if !ok || turn.Platform == "" || turn.ChannelID == "" {
 				return "", fmt.Errorf("当前会话不支持设置提醒")
 			}
-			if turn.Platform == "http" {
-				return "", fmt.Errorf("当前渠道不支持主动推送，无法设置提醒（请在 Telegram / 飞书 / 钉钉 / Slack 中设置）")
-			}
 			now := time.Now()
 			due, err := parseWhen(in.When, now)
 			if err != nil {
@@ -51,7 +48,7 @@ func RemindTools(sched *schedule.Scheduler) []Tool {
 			if !due.After(now) {
 				return "", fmt.Errorf("提醒时间必须在未来")
 			}
-			job, err := sched.Add(turn.BotName, turn.Platform, turn.ChannelID, in.Text, due)
+			job, err := sched.Add(turn.BotName, turn.Platform, reminderChannel(turn), in.Text, due)
 			if err != nil {
 				return "", err
 			}
@@ -68,7 +65,7 @@ func RemindTools(sched *schedule.Scheduler) []Tool {
 			if !ok {
 				return "", fmt.Errorf("当前会话不支持提醒")
 			}
-			jobs := sched.List(turn.BotName, turn.Platform, turn.ChannelID)
+			jobs := sched.List(turn.BotName, turn.Platform, reminderChannel(turn))
 			if len(jobs) == 0 {
 				return "当前会话没有待触发的提醒。", nil
 			}
@@ -99,7 +96,7 @@ func RemindTools(sched *schedule.Scheduler) []Tool {
 			if !ok {
 				return "", fmt.Errorf("当前会话不支持提醒")
 			}
-			if !sched.Cancel(strings.TrimSpace(in.ID), turn.BotName, turn.Platform, turn.ChannelID) {
+			if !sched.Cancel(strings.TrimSpace(in.ID), turn.BotName, turn.Platform, reminderChannel(turn)) {
 				return "", fmt.Errorf("未找到提醒 %q（可用 list_reminders 查看）", in.ID)
 			}
 			return "已取消提醒 " + strings.TrimSpace(in.ID), nil
@@ -107,6 +104,15 @@ func RemindTools(sched *schedule.Scheduler) []Tool {
 	)
 
 	return []Tool{remind, list, cancel}
+}
+
+// reminderChannel scopes web-console reminders to the owner's conversation
+// namespace so the SSE notification hub can route them back to the account.
+func reminderChannel(turn Turn) string {
+	if turn.Platform == "http" && turn.ConvID != "" {
+		return turn.ConvID
+	}
+	return turn.ChannelID
 }
 
 // parseWhen accepts a Go duration ("10m", "2h"), RFC3339, common local date

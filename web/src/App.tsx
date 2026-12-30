@@ -11,6 +11,7 @@ import { GroupPage } from "./pages/GroupPage";
 import { KBPage } from "./pages/KBPage";
 import { SkillsPage } from "./pages/SkillsPage";
 import { RoutinesPage } from "./pages/RoutinesPage";
+import { RemindersPage } from "./pages/RemindersPage";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { MediaPage } from "./pages/MediaPage";
 import { ConnectorsPage } from "./pages/ConnectorsPage";
@@ -179,6 +180,9 @@ export function App() {
       break;
     case "routines":
       page = <RoutinesPage />;
+      break;
+    case "reminders":
+      page = <RemindersPage />;
       break;
     case "approvals":
       page = <ApprovalsPage />;

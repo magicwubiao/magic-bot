@@ -31,6 +31,7 @@ import (
 	"github.com/magicwubiao/magic-bot/internal/mcp"
 	"github.com/magicwubiao/magic-bot/internal/media"
 	"github.com/magicwubiao/magic-bot/internal/metrics"
+	"github.com/magicwubiao/magic-bot/internal/notify"
 	"github.com/magicwubiao/magic-bot/internal/routine"
 	"github.com/magicwubiao/magic-bot/internal/schedule"
 	"github.com/magicwubiao/magic-bot/internal/session"
@@ -41,11 +42,11 @@ import (
 	"github.com/magicwubiao/magic-bot/internal/workspace"
 )
 
-const version = "0.5.0"
+const version = "0.5.1"
 
 // defaultAskFirst lists high-risk tools that wait for a human approval when a
 // bot does not configure ask_first explicitly.
-var defaultAskFirst = []string{"shell_exec", "workspace_delete", "email_send"}
+var defaultAskFirst = []string{"shell_exec", "workspace_delete", "email_send", "mcp_*"}
 
 func main() {
 	if err := run(); err != nil {
@@ -104,6 +105,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
+
+	notifyHub := notify.NewHub(logger)
 
 	manager := bot.NewManager(cfg.DefaultBot)
 	// Chat turns (all channels, including /api/chat) are recorded in the same
@@ -175,12 +178,13 @@ func run() error {
 	for name, srv := range cfg.MCPServers {
 		connectCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		_, err := mcpMgr.Connect(connectCtx, name, mcp.Options{
-			Command: srv.Command,
-			Args:    srv.Args,
-			Env:     srv.Env,
-			URL:     srv.URL,
-			Headers: srv.Headers,
-			Logger:  logger,
+			Command:   srv.Command,
+			Args:      srv.Args,
+			Env:       srv.Env,
+			URL:       srv.URL,
+			Transport: srv.Transport,
+			Headers:   srv.Headers,
+			Logger:    logger,
 		})
 		cancel()
 		if err != nil {
@@ -248,6 +252,11 @@ func run() error {
 			wsRoot = filepath.Join(cfg.DataDir, "workspaces", name)
 		}
 		ws, wsErr := workspace.New(wsRoot, bcfg.ShellAllowed(), logger)
+		if wsErr == nil {
+			ws.SetSandboxMode(cfg.Sandbox.Mode)
+			ws.SetBrowserPath(cfg.Sandbox.Browser)
+			ws.SetAllowPrivateHosts(bcfg.AllowPrivateHosts)
+		}
 		if wsErr != nil {
 			logger.Warn("workspace unavailable", "bot", name, "err", wsErr)
 		} else {
@@ -348,6 +357,7 @@ func run() error {
 		}
 	}
 	manager.SetBannedWords(cfg.Safety.BannedWords)
+	manager.SetPromptGuard(cfg.Safety.InjectionEnabled(), cfg.Safety.InjectionBlocks(), cfg.Safety.IsolateEnabled())
 
 	// Runtime provisioning (template install): register a bot, persist it so it
 	// survives restarts.
@@ -452,6 +462,11 @@ func run() error {
 				defer wsMu.RUnlock()
 				return workspacesByBot[bot]
 			},
+			Notifications: notifyHub,
+			Scheduler:     sched,
+			Payment:       cfg.Billing.Payment,
+			SCIM:          cfg.SCIM,
+			SAML:          cfg.SSO.SAML,
 		})
 	}
 	if cfg.Gateway.Feishu.Enabled {
@@ -492,6 +507,9 @@ func run() error {
 		}
 		msg := fmt.Sprintf("工具 %s 需要人工审批（审批号 %s）\n参数: %s\n通过：POST /api/approvals/%s/resolve {\"approve\":true}",
 			r.Tool, r.ID, r.Args, r.ID)
+		if target := approvalNotifyTarget(r.Requester, r.Platform, r.ChannelID); target != "" {
+			notifyHub.Publish(target, notify.Notification{Kind: "approval", Title: "需要人工审批", Body: msg, Link: "approvals"})
+		}
 		if err := gw.Send(ctx, r.Platform, r.ChannelID, msg); err != nil {
 			logger.Warn("approval notify failed", "id", r.ID, "err", err)
 		}
@@ -499,6 +517,10 @@ func run() error {
 
 	// Reminders are delivered through whichever platform registered the channel.
 	sched.SetDeliver(func(ctx context.Context, platform, channelID, text string) error {
+		if target := notify.TargetForChannel(platform, channelID); target != "" {
+			notifyHub.Publish(target, notify.Notification{Kind: "reminder", Title: "⏰ 提醒", Body: text, Link: "reminders"})
+			return nil
+		}
 		return gw.Send(ctx, platform, channelID, text)
 	})
 
@@ -506,6 +528,10 @@ func run() error {
 		return manager.Reply(ctx, botName, convID, text)
 	})
 	routineSvc.SetDeliver(func(ctx context.Context, platform, channelID, text string) error {
+		if target := notify.TargetForChannel(platform, channelID); target != "" {
+			notifyHub.Publish(target, notify.Notification{Kind: "routine", Title: "例行任务", Body: text, Link: "routines"})
+			return nil
+		}
 		return gw.Send(ctx, platform, channelID, text)
 	})
 
@@ -742,4 +768,19 @@ func telegramTranscriber(cfg *config.Config, clients map[string]llm.Client) func
 	return func(ctx context.Context, filename string, audio []byte) (string, error) {
 		return mc.Transcribe(ctx, pcfg.STTModel, filename, audio)
 	}
+}
+
+// approvalNotifyTarget returns the notification inbox key for an approval
+// request: local accounts map to their user id; external channels and the
+// operator console go to the shared operator inbox.
+func approvalNotifyTarget(requester, platform, channelID string) string {
+	if strings.HasPrefix(requester, "user:") {
+		if id := strings.TrimPrefix(requester, "user:"); id != "" {
+			return "u" + id
+		}
+	}
+	if target := notify.TargetForChannel(platform, channelID); target != "" {
+		return target
+	}
+	return "operator"
 }

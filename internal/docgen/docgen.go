@@ -229,19 +229,51 @@ func pdfEscape(s string) string {
 	return b.String()
 }
 
+// hasNonASCII reports whether s contains characters that need the CJK font.
+func hasNonASCII(s string) bool {
+	for _, r := range s {
+		if r > 126 {
+			return true
+		}
+	}
+	return false
+}
+
+// pdfHexUTF16 encodes s as a PDF hex string of UTF-16BE code units so the
+// predefined UniGB-UCS2-H CMap can map CJK characters to glyphs.
+func pdfHexUTF16(s string) string {
+	var b strings.Builder
+	b.WriteByte('<')
+	for _, r := range s {
+		if r > 0xFFFF {
+			r -= 0x10000
+			fmt.Fprintf(&b, "%04X%04X", 0xD800+(r>>10), 0xDC00+(r&0x3FF))
+			continue
+		}
+		fmt.Fprintf(&b, "%04X", r)
+	}
+	b.WriteByte('>')
+	return b.String()
+}
+
 func buildPDF(content string) []byte {
 	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
 	if len(lines) > 60 {
 		lines = lines[:60]
 	}
 	var stream strings.Builder
-	stream.WriteString("BT /F1 11 Tf 50 780 Td 14 TL\n")
+	stream.WriteString("BT 50 780 Td 14 TL\n")
 	for i, l := range lines {
 		r := []rune(l)
 		if len(r) > 95 {
 			r = r[:95]
 		}
-		stream.WriteString("(" + pdfEscape(string(r)) + ") Tj")
+		line := string(r)
+		if hasNonASCII(line) {
+			stream.WriteString("/F2 11 Tf " + pdfHexUTF16(line) + " Tj")
+		} else {
+			stream.WriteString("/F1 11 Tf (" + pdfEscape(line) + ") Tj")
+		}
 		if i < len(lines)-1 {
 			stream.WriteString(" T*")
 		}
@@ -252,9 +284,12 @@ func buildPDF(content string) []byte {
 	objs := []string{
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 5 0 R >>",
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
 		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(s), s),
+		"<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [7 0 R] >>",
+		"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /FontDescriptor 8 0 R /DW 1000 >>",
+		"<< /Type /FontDescriptor /FontName /STSong-Light /Flags 4 /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -254 /CapHeight 880 /StemV 93 >>",
 	}
 	var out bytes.Buffer
 	out.WriteString("%PDF-1.4\n")
@@ -517,8 +552,8 @@ func slideNum(n string) int {
 
 var (
 	reStream    = regexp.MustCompile(`(?s)stream\r?\n(.*?)\r?\n?endstream`)
-	rePDFTextOp = regexp.MustCompile(`\((?:\\.|[^\\)])*\)\s*Tj|\[(?:[^\]]*)\]\s*TJ`)
-	rePDFStr    = regexp.MustCompile(`\((?:\\.|[^\\)])*\)`)
+	rePDFTextOp = regexp.MustCompile(`(?:\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>)\s*Tj|\[(?:[^\]]*)\]\s*TJ`)
+	rePDFStr    = regexp.MustCompile(`\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>`)
 	reFlate     = regexp.MustCompile(`/Filter\s*\[?\s*/FlateDecode`)
 )
 
@@ -540,6 +575,10 @@ func extractPDF(data []byte) (string, error) {
 		for _, op := range rePDFTextOp.FindAll(content, -1) {
 			var line strings.Builder
 			for _, s := range rePDFStr.FindAll(op, -1) {
+				if len(s) >= 2 && s[0] == '<' {
+					line.WriteString(decodePDFHex(string(s[1 : len(s)-1])))
+					continue
+				}
 				line.WriteString(unescapePDF(string(s[1 : len(s)-1])))
 			}
 			if line.Len() > 0 {
@@ -549,6 +588,35 @@ func extractPDF(data []byte) (string, error) {
 		}
 	}
 	return strings.TrimSpace(b.String()), nil
+}
+
+// decodePDFHex converts the content of a <....> PDF string (UTF-16BE) to text.
+func decodePDFHex(hexStr string) string {
+	clean := strings.Map(func(r rune) rune {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F') {
+			return r
+		}
+		return -1
+	}, hexStr)
+	for len(clean)%4 != 0 {
+		clean += "0"
+	}
+	var b strings.Builder
+	for i := 0; i+4 <= len(clean); i += 4 {
+		v, err := strconv.ParseUint(clean[i:i+4], 16, 32)
+		if err != nil {
+			continue
+		}
+		r := rune(v)
+		if r >= 0xD800 && r <= 0xDBFF && i+8 <= len(clean) {
+			if lo, err := strconv.ParseUint(clean[i+4:i+8], 16, 32); err == nil && lo >= 0xDC00 && lo <= 0xDFFF {
+				r = 0x10000 + ((r - 0xD800) << 10) + (rune(lo) - 0xDC00)
+				i += 4
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func unescapePDF(s string) string {

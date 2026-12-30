@@ -100,6 +100,10 @@ type Bot struct {
 	usageSink  UsageSink
 	log        *slog.Logger
 	banned     []string // lowercase substrings blocked in input and output
+	// Prompt-injection defenses (see guard.go).
+	guardEnabled bool
+	guardBlock   bool
+	isolateTools bool
 
 	approvals   *approval.Manager
 	askFirst    []string
@@ -222,6 +226,14 @@ func (b *Bot) SetBannedWords(words []string) {
 	b.banned = out
 }
 
+// SetPromptGuard configures prompt-injection detection, block-vs-warn mode and
+// untrusted tool-output isolation.
+func (b *Bot) SetPromptGuard(enabled, block, isolate bool) {
+	b.guardEnabled = enabled
+	b.guardBlock = block
+	b.isolateTools = isolate
+}
+
 // blocked returns true when s contains a banned word.
 func (b *Bot) blocked(s string) bool {
 	if len(b.banned) == 0 || s == "" {
@@ -266,6 +278,16 @@ func (b *Bot) ReplyStreamImages(ctx context.Context, convID, text string, images
 		moderation.Inc("input")
 		botTurns.Inc(b.name, "blocked")
 		return "", errs.E(errs.Blocked, "message blocked by content filter")
+	}
+	if b.guardEnabled {
+		if hits := DetectPromptInjection(text); len(hits) > 0 {
+			moderation.Inc("injection_input")
+			b.log.Warn("prompt-injection heuristics matched input", "conv", convID, "patterns", strings.Join(hits, ","))
+			if b.guardBlock {
+				botTurns.Inc(b.name, "blocked")
+				return "", errs.E(errs.Blocked, "message blocked by prompt-injection filter")
+			}
+		}
 	}
 	if b.dailyLimit > 0 && b.usage.todayTokens() >= b.dailyLimit {
 		b.usage.recordError()
@@ -491,6 +513,13 @@ func (b *Bot) runAgent(ctx context.Context, msgs []llm.Message, onDelta func(str
 			if r := []rune(result); len(r) > maxToolResultRunes {
 				result = string(r[:maxToolResultRunes]) + "\n...(工具结果过长，已截断)"
 			}
+			if b.isolateTools {
+				if hits := DetectPromptInjection(result); len(hits) > 0 {
+					moderation.Inc("injection_tool")
+					b.log.Warn("prompt-injection heuristics matched tool output", "tool", tc.Function.Name, "patterns", strings.Join(hits, ","))
+				}
+				result = WrapUntrusted(tc.Function.Name, result)
+			}
 			msgs = append(msgs, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: result})
 		}
 	}
@@ -640,6 +669,9 @@ func (b *Bot) systemPrompt(ctx context.Context) string {
 		if extra := strings.TrimSpace(b.extraPrompt()); extra != "" {
 			parts = append(parts, extra)
 		}
+	}
+	if b.guardEnabled || b.isolateTools {
+		parts = append(parts, untrustedSystemRule)
 	}
 	return strings.Join(parts, "\n\n")
 }

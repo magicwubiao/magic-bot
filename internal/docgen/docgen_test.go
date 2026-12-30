@@ -1,6 +1,7 @@
 package docgen
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -83,5 +84,25 @@ func TestSplitCSVAndColName(t *testing.T) {
 	}
 	if got := colName(26); got != "AA" {
 		t.Errorf("colName(26) = %q", got)
+	}
+}
+
+func TestPDFCJK(t *testing.T) {
+	content := "中文标题\nMixed 中英文 line\nEmoji 😀 end"
+	data, err := Generate("cn.pdf", content)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if !bytes.Contains(data, []byte("/Subtype /Type0")) || !bytes.Contains(data, []byte("UniGB-UCS2-H")) {
+		t.Fatal("expected Type0 CJK font objects in PDF")
+	}
+	text, err := Extract("cn.pdf", data)
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	for _, w := range []string{"中文标题", "Mixed 中英文 line", "Emoji 😀 end"} {
+		if !strings.Contains(text, w) {
+			t.Errorf("extracted text missing %q:/n%s", w, text)
+		}
 	}
 }

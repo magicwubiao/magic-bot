@@ -34,7 +34,7 @@ func StartHTTP(ctx context.Context, name string, opts Options) (*Client, error) 
 	initParams := map[string]any{
 		"protocolVersion": protocolVersion,
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "magic-bot", "version": "0.5.0"},
+		"clientInfo":      map[string]any{"name": "magic-bot", "version": "0.5.1"},
 	}
 	if _, err := c.call(initCtx, "initialize", initParams); err != nil {
 		return nil, fmt.Errorf("mcp %s: initialize: %w", name, err)

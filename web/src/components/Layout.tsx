@@ -12,6 +12,7 @@ import {
 import { GROUP_LABELS, GROUP_ORDER, NAV, titleFor } from "../nav";
 import { useApp } from "../context";
 import { LogoMark } from "./Logo";
+import { NotificationBell } from "./NotificationBell";
 
 interface LayoutProps {
   view: string;
@@ -199,6 +200,7 @@ export function Layout({ view, children }: LayoutProps) {
             <h1>{titleFor(view)}</h1>
           </div>
           <div className="topbar-right">
+            <NotificationBell />
             <button
               type="button"
               className="icon-btn"

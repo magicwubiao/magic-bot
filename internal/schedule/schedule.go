@@ -217,6 +217,61 @@ func (s *Scheduler) Cancel(id, bot, platform, channelID string) bool {
 	return false
 }
 
+// ListAll returns every pending reminder ordered by due time.
+func (s *Scheduler) ListAll() []Job {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Job, len(s.jobs))
+	copy(out, s.jobs)
+	sort.Slice(out, func(i, k int) bool { return out[i].DueAt.Before(out[k].DueAt) })
+	return out
+}
+
+// CancelAny removes a reminder by id regardless of conversation and returns
+// the removed job.
+func (s *Scheduler) CancelAny(id string) (Job, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, j := range s.jobs {
+		if j.ID == id {
+			s.jobs = append(s.jobs[:i], s.jobs[i+1:]...)
+			if err := s.saveLocked(); err != nil {
+				s.log.Error("save schedules failed", "err", err)
+			}
+			return j, true
+		}
+	}
+	return Job{}, false
+}
+
+// ParseWhen accepts a Go duration ("10m", "2h"), RFC3339, common local date
+// formats, or "HH:MM" (today, or tomorrow if already past), relative to now.
+func ParseWhen(when string, now time.Time) (time.Time, error) {
+	w := strings.TrimSpace(when)
+	if w == "" {
+		return time.Time{}, errors.New("time is required")
+	}
+	if d, err := time.ParseDuration(w); err == nil {
+		if d <= 0 {
+			return time.Time{}, errors.New("time must be in the future")
+		}
+		return now.Add(d), nil
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02T15:04", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, w, now.Location()); err == nil {
+			return t, nil
+		}
+	}
+	if t, err := time.ParseInLocation("15:04", w, now.Location()); err == nil {
+		due := time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), 0, 0, now.Location())
+		if !due.After(now) {
+			due = due.AddDate(0, 0, 1)
+		}
+		return due, nil
+	}
+	return time.Time{}, fmt.Errorf("cannot parse time %q: use e.g. 10m, 2h, 15:30, 2026-12-31 09:00 or RFC3339", when)
+}
+
 func (s *Scheduler) save() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

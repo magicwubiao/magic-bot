@@ -33,7 +33,12 @@
       "workspace": "",
       "skills": [],
       "connectors": [],
-      "ask_first": ["shell_exec", "workspace_delete", "email_send"],
+      "ask_first": [
+        "shell_exec",
+        "workspace_delete",
+        "email_send",
+        "mcp_*"
+      ],
       "anti_jobs": [],
       "allow_shell": true,
       "email_address": ""
@@ -46,7 +51,16 @@
   "connectors": {},
   "billing": {
     "default_plan": "free",
-    "plans": []
+    "plans": [],
+    "payment": {
+      "provider": "",
+      "secret_key": "${STRIPE_SECRET_KEY}",
+      "webhook_secret": "${STRIPE_WEBHOOK_SECRET}",
+      "currency": "usd",
+      "api_base": "https://api.stripe.com",
+      "success_url": "",
+      "cancel_url": ""
+    }
   },
   "sso": {
     "enabled": false,
@@ -54,11 +68,30 @@
     "client_id": "",
     "client_secret": "",
     "redirect_url": "",
-    "scopes": ["openid", "email", "profile"],
+    "scopes": [
+      "openid",
+      "email",
+      "profile"
+    ],
     "auto_provision": true,
     "default_role": "user",
     "allowed_domains": [],
-    "label": "SSO"
+    "label": "SSO",
+    "saml": {
+      "enabled": false,
+      "idp_sso_url": "",
+      "idp_entity_id": "",
+      "idp_certificate": "",
+      "entity_id": "",
+      "acs_url": "",
+      "name_id_format": "",
+      "attribute_email": "email",
+      "attribute_name": "displayName",
+      "auto_provision": true,
+      "default_role": "user",
+      "allowed_domains": [],
+      "label": "SAML SSO"
+    }
   },
   "gateway": {
     "max_concurrent_turns": 32,
@@ -119,7 +152,13 @@
       "password": "${EMAIL_PASSWORD}",
       "from_name": "Magic Bot",
       "poll_seconds": 30,
-      "bots": {}
+      "bots": {},
+      "verify_inbound": true,
+      "auth_policy": "annotate",
+      "dns_resolver": "",
+      "dkim_domain": "",
+      "dkim_selector": "",
+      "dkim_private_key": ""
     },
     "webhook_listen": "127.0.0.1:8766"
   },
@@ -130,7 +169,39 @@
     }
   },
   "safety": {
-    "banned_words": []
+    "banned_words": [],
+    "prompt_injection": true,
+    "injection_action": "warn",
+    "isolate_tool_output": true
   },
-  "mcp_servers": {}
+  "mcp_servers": {
+    "filesystem": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "/srv/data"
+      ],
+      "env": {}
+    },
+    "remote": {
+      "url": "https://mcp.example.com/mcp",
+      "transport": "http",
+      "headers": {
+        "Authorization": "Bearer ${MCP_TOKEN}"
+      }
+    },
+    "legacy": {
+      "url": "https://mcp.example.com/sse",
+      "transport": "sse"
+    }
+  },
+  "sandbox": {
+    "mode": "auto",
+    "browser": ""
+  },
+  "scim": {
+    "enabled": false,
+    "token": "${SCIM_TOKEN}"
+  }
 }

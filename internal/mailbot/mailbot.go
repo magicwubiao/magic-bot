@@ -37,6 +37,7 @@ type Platform struct {
 	botAddr map[string]string // bot name -> address
 	log     *slog.Logger
 	stopCh  chan struct{}
+	dns     *netDNS
 }
 
 // New creates the email platform from config. botCfgs is the bots map.
@@ -55,7 +56,7 @@ func New(cfg config.EmailConfig, botCfgs map[string]config.BotConfig, logger *sl
 			addr[bot] = strings.ToLower(strings.TrimSpace(bc.EmailAddress))
 		}
 	}
-	return &Platform{cfg: cfg, botCfg: botCfgs, botAddr: addr, log: logger, stopCh: make(chan struct{})}
+	return &Platform{cfg: cfg, botCfg: botCfgs, botAddr: addr, log: logger, stopCh: make(chan struct{}), dns: newNetDNS(cfg.DNSResolver)}
 }
 
 // AddressFor returns the configured email address of a bot.
@@ -121,14 +122,23 @@ func (p *Platform) poll(ctx context.Context, emit func(gateway.Inbound)) {
 				break
 			}
 		}
+		if m.Auth != nil && p.cfg.AuthReject() && m.Auth.DMARC != "pass" {
+			p.log.Warn("email dropped by authentication policy", "from", m.From, "auth", m.Auth.String())
+			continue
+		}
 		body := strings.TrimSpace(m.Body)
 		if len([]rune(body)) > 12000 {
 			body = string([]rune(body)[:12000]) + "\n...(truncated)"
+		}
+		prefix := ""
+		if m.Auth != nil {
+			prefix = "[mail-auth] " + m.Auth.String() + "\n"
 		}
 		text := body
 		if m.Subject != "" {
 			text = "Subject: " + m.Subject + "\n\n" + body
 		}
+		text = prefix + text
 		channelID := encodeChannel(m.From, m.Subject, m.MessageID)
 		emit(gateway.Inbound{
 			ID: m.MessageID, Platform: "email", ChannelID: channelID, UserID: m.From,
@@ -186,6 +196,11 @@ func (p *Platform) SendMail(ctx context.Context, from, to, subject, body, inRepl
 	_, _ = qp.Write([]byte(body))
 	_ = qp.Close()
 
+	rawMsg, err := p.signOutbound(buf.Bytes())
+	if err != nil {
+		return "", fmt.Errorf("dkim sign: %w", err)
+	}
+
 	addr := net.JoinHostPort(p.cfg.SMTPHost, strconv.Itoa(p.cfg.SMTPPort))
 	if p.cfg.SMTPPort == 465 {
 		tlsConn, err := tls.DialWithDialer(&net.Dialer{Timeout: 20 * time.Second}, "tcp", addr, &tls.Config{ServerName: p.cfg.SMTPHost, MinVersion: tls.VersionTLS12})
@@ -211,7 +226,7 @@ func (p *Platform) SendMail(ctx context.Context, from, to, subject, body, inRepl
 		if err != nil {
 			return "", err
 		}
-		if _, err := w.Write(buf.Bytes()); err != nil {
+		if _, err := w.Write(rawMsg); err != nil {
 			return "", err
 		}
 		if err := w.Close(); err != nil {
@@ -221,7 +236,7 @@ func (p *Platform) SendMail(ctx context.Context, from, to, subject, body, inRepl
 		return msgID, nil
 	}
 	auth := smtp.PlainAuth("", p.cfg.Username, p.cfg.Password, p.cfg.SMTPHost)
-	if err := smtp.SendMail(addr, auth, from, []string{to}, buf.Bytes()); err != nil {
+	if err := smtp.SendMail(addr, auth, from, []string{to}, rawMsg); err != nil {
 		return "", err
 	}
 	return msgID, nil
@@ -391,6 +406,7 @@ type emailMsg struct {
 	Body      string
 	MessageID string
 	Auto      bool
+	Auth      *AuthResult
 }
 
 func (p *Platform) fetchUnseen(ctx context.Context) ([]*emailMsg, error) {
@@ -430,10 +446,12 @@ func (p *Platform) fetchUnseen(ctx context.Context) ([]*emailMsg, error) {
 		if err != nil || len(resp.literals) == 0 {
 			continue
 		}
-		msg, err := parseEmail(resp.literals[len(resp.literals)-1])
+		rawMsg := resp.literals[len(resp.literals)-1]
+		msg, err := parseEmail(rawMsg)
 		if err != nil {
 			continue
 		}
+		msg.Auth = p.verifyInbound(ctx, rawMsg, msg.From)
 		msg.UID = uid
 		// Skip auto-generated and our own messages to avoid loops.
 		if msg.isAuto() || strings.EqualFold(msg.From, p.cfg.Username) {

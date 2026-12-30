@@ -3,8 +3,11 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,5 +166,25 @@ func TestSaveAndReadBytes(t *testing.T) {
 	}
 	if _, err := ws.ReadBytes("missing.bin", 10); err == nil {
 		t.Error("ReadBytes missing should fail")
+	}
+}
+
+func TestBrowserToolBlocksPrivateHosts(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html><head><title>Local</title></head><body>hello local</body></html>")
+	}))
+	defer srv.Close()
+
+	ws := newWS(t, false)
+	bt := toolByName(t, ws.Tools(), "browser_open")
+	args := json.RawMessage(fmt.Sprintf(`{"url":%q}`, srv.URL))
+	if _, err := bt.Execute(context.Background(), args); err == nil {
+		t.Fatal("browser_open should refuse loopback hosts by default")
+	}
+	ws.SetAllowPrivateHosts(true)
+	out, err := bt.Execute(context.Background(), args)
+	if err != nil || !strings.Contains(out, "hello local") {
+		t.Fatalf("browser_open with allow_private_hosts = (%q, %v)", out, err)
 	}
 }

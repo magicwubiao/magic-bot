@@ -28,8 +28,10 @@ import (
 	"github.com/magicwubiao/magic-bot/internal/kb"
 	"github.com/magicwubiao/magic-bot/internal/media"
 	"github.com/magicwubiao/magic-bot/internal/metrics"
+	"github.com/magicwubiao/magic-bot/internal/notify"
 	"github.com/magicwubiao/magic-bot/internal/ratelimit"
 	"github.com/magicwubiao/magic-bot/internal/routine"
+	"github.com/magicwubiao/magic-bot/internal/schedule"
 	"github.com/magicwubiao/magic-bot/internal/skill"
 	"github.com/magicwubiao/magic-bot/internal/sso"
 	"github.com/magicwubiao/magic-bot/internal/store"
@@ -105,6 +107,16 @@ type HTTPServerOptions struct {
 	// WorkspaceResolver optionally maps a bot name to its managed workspace so
 	// the console can list, read, write and delete workspace files.
 	WorkspaceResolver func(bot string) *workspace.Workspace
+	// Notifications powers the web console inbox and SSE push.
+	Notifications *notify.Hub
+	// Scheduler exposes pending reminders to the console.
+	Scheduler *schedule.Scheduler
+	// Payment configures the online payment gateway for plan orders.
+	Payment config.PaymentConfig
+	// SCIM configures the SCIM 2.0 provisioning API.
+	SCIM config.SCIMConfig
+	// SAML configures SAML 2.0 SP login (optional).
+	SAML config.SAMLConfig
 }
 
 // HTTPServer exposes the chat API, management endpoints and the web UI.
@@ -200,6 +212,17 @@ func NewHTTPServer(handler Handler, opts HTTPServerOptions) *HTTPServer {
 	// Knowledge bases.
 	mux.HandleFunc("/api/kb", s.auth(s.handleKB))
 	mux.HandleFunc("/api/kb/", s.auth(s.handleKBByID))
+	// Console notifications (SSE push) and reminders management.
+	mux.HandleFunc("/api/notifications", s.auth(s.handleNotifications))
+	mux.HandleFunc("/api/notifications/stream", s.auth(s.handleNotificationsStream))
+	mux.HandleFunc("/api/notifications/read", s.auth(s.handleNotificationsRead))
+	mux.HandleFunc("/api/reminders", s.auth(s.handleReminders))
+	mux.HandleFunc("/api/reminders/", s.auth(s.handleReminderByID))
+	// SCIM 2.0 provisioning (bearer token auth handled in handlers).
+	mux.HandleFunc("/scim/v2/ServiceProviderConfig", s.handleSCIMServiceProviderConfig)
+	mux.HandleFunc("/scim/v2/Users", s.handleSCIMUsers)
+	mux.HandleFunc("/scim/v2/Users/", s.handleSCIMUserByID)
+	mux.HandleFunc("/scim/v2/Groups", s.handleSCIMGroups)
 	// Grok-parity features: approvals, skills, routines, connectors, group
 	// chat, media, teams/billing, templates and SSO.
 	s.registerGrokRoutes(mux)

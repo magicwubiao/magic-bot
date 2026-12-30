@@ -66,10 +66,15 @@ type Client struct {
 	log     *slog.Logger
 	nextID  atomic.Int64
 
-	url       string
-	headers   map[string]string
-	httpCli   *http.Client
-	sessionID string
+	url              string
+	transport        string // "", "http" (streamable) or "sse" (legacy)
+	headers          map[string]string
+	httpCli          *http.Client
+	sessionID        string
+	sseEndpoint      string
+	sseEndpointCh    chan struct{}
+	sseEndpointReady bool
+	sseCancel        context.CancelFunc
 
 	mu      sync.Mutex
 	pending map[int64]chan rpcMessage
@@ -85,9 +90,12 @@ type Options struct {
 	Args    []string
 	Env     map[string]string
 	Logger  *slog.Logger
-	// URL selects the Streamable-HTTP transport when non-empty.
-	URL     string
-	Headers map[string]string
+	// URL selects the remote transport when non-empty.
+	URL string
+	// Transport selects the remote transport: "http" (Streamable HTTP, default)
+	// or "sse" (legacy HTTP+SSE).
+	Transport string
+	Headers   map[string]string
 }
 
 // Start launches the server process, performs the initialize handshake and
@@ -290,6 +298,9 @@ func (c *Client) writeMessage(msg rpcMessage) error {
 }
 
 func (c *Client) notify(method string, params any) error {
+	if c.transport == "sse" {
+		return c.sseNotify(method, params)
+	}
 	if c.url != "" {
 		_, _ = c.httpRPC(context.Background(), nil, method, params)
 		return nil
@@ -306,6 +317,9 @@ func (c *Client) notify(method string, params any) error {
 }
 
 func (c *Client) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if c.transport == "sse" {
+		return c.sseRPC(ctx, method, params)
+	}
 	id := c.nextID.Add(1)
 	if c.url != "" {
 		return c.httpRPC(ctx, &id, method, params)
@@ -416,6 +430,13 @@ func (c *Client) CallTool(ctx context.Context, name string, args json.RawMessage
 
 // Close terminates the server process.
 func (c *Client) Close() error {
+	if c.transport == "sse" {
+		if c.sseCancel != nil {
+			c.sseCancel()
+		}
+		c.markClosed()
+		return nil
+	}
 	if c.url != "" {
 		c.markClosed()
 		return nil
@@ -519,7 +540,11 @@ func (m *Manager) Connect(ctx context.Context, name string, opts Options) (*Clie
 		err error
 	)
 	if strings.TrimSpace(opts.URL) != "" {
-		c, err = StartHTTP(ctx, name, opts)
+		if strings.EqualFold(strings.TrimSpace(opts.Transport), "sse") {
+			c, err = StartSSE(ctx, name, opts)
+		} else {
+			c, err = StartHTTP(ctx, name, opts)
+		}
 	} else {
 		c, err = Start(ctx, name, opts)
 	}

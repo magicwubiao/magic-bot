@@ -2,6 +2,19 @@
 
 ## 0.5.1（未发布）— 能力补齐与安全加固
 
+### 功能缺口补齐（PDF / 在线支付 / 通知与提醒 / 检索 / 沙箱 / 安全 / 邮箱 / 企业登录）
+- **PDF 中文支持**：`internal/docgen` 生成的 PDF 对非 ASCII 文本改用 Type0 字体（`STSong-Light` + `UniGB-UCS2-H`）与 UTF-16BE 十六进制字符串，中英混排与 emoji 可正常显示/提取；ASCII 文本仍走 Helvetica，体积不变
+- **在线支付与发票**：`POST /api/billing/orders/{id}/pay` 创建 Stripe Checkout Session 并返回 `checkout_url`；`POST /api/billing/payment/webhook` 校验 `Stripe-Signature`（HMAC-SHA256 + 5 分钟容差）与金额后幂等结算（订单置 paid、套餐生效、生成发票、写入通知）；新增 `GET /api/billing/invoices`、`GET /api/billing/invoices/{id}`、`POST /api/billing/invoices/{id}/refund`（调用 Stripe `/v1/refunds` 并标记已退款）；schema v5 为订单增加 `provider`/`provider_ref`，新增 `billing_invoices` 表；配置 `billing.payment`
+- **提醒管理与站内通知中心**：`internal/notify` Hub 按用户维护最近 100 条通知与未读数，SSE 端点 `GET /api/notifications/stream` 实时推送；`GET /api/notifications`、`POST /api/notifications/read`；`GET/POST /api/reminders`、`DELETE /api/reminders/{id}`（仅本人或管理员）；提醒/例行任务结果、审批通知投递到 Web 控制台不再丢弃；前端新增「提醒」页面与顶栏通知铃铛（含 SSE 订阅与 30s 轮询兜底）
+- **知识库 ANN 向量索引**：`internal/kb` 新增 IVF 索引（向量归一化、k≈√n 质心、Lloyd 迭代 8 轮、nprobe 2–8；<256 条走精确检索），带 2 分钟 TTL 内存缓存与写入/删除失效（`Invalidate`），检索先取 ANN 候选再与关键词候选融合打分
+- **MCP HTTP+SSE 传输与审批**：`transport: "sse"` 支持旧版 HTTP+SSE（GET 流等待 `endpoint` 事件、POST 到会话端点、响应经流返回）；`ask_first` 默认加入 `mcp_*`，MCP 工具调用默认需要人工审批
+- **提示注入防护与工具输出隔离**：`internal/bot/guard.go` 提供中英文注入/越狱/角色覆盖/提示词窃取等正则启发式（含零宽字符隐藏检测）；入站检测命中 `injection_action: "block"` 时拦截；工具结果以 `<untrusted_tool_output tool="..." warning="...">` 包裹并补充系统提示安全规则；`safety.prompt_injection` / `injection_action` / `isolate_tool_output` 可配置
+- **命令沙箱与无头浏览器**：`shell_exec` 在 Linux 自动探测并启用 `bwrap`/`firejail`（`sandbox.mode`: `auto`/`bwrap`/`firejail`/`none`），只读根文件系统并仅可写工作区；`browser_open` 支持 `render` 参数，遇到 SPA/含脚本页面自动调用本机 Chrome/Edge/Chromium `--headless=new --dump-dom` 执行 JavaScript 后返回渲染结果，失败回退静态 HTML
+- **邮箱认证**：入站邮件支持 SPF（`ip4/ip6/a/include/redirect/all` 与限定符）、DKIM（rsa-sha256，simple/relaxed 规范化，DNS TXT 公钥验签）与 DMARC（`_dmarc` 策略、对齐判定），结果写入消息前缀 `[mail-auth]`，`auth_policy: "reject"` 可丢弃未通过 DMARC 的邮件；出站邮件支持 DKIM 签名（`DKIMSignature` 头）；配置 `gateway.email.verify_inbound` / `auth_policy` / `dns_resolver` / `dkim_*`
+- **SCIM 2.0 用户供给**：`/scim/v2/ServiceProviderConfig`、`/Users`（列表/filter/startIndex/count/创建）、`/Users/{id}`（GET/PUT/PATCH/DELETE 软禁用）、`/Groups`（空列表）；Bearer Token 或 `X-API-Key` 鉴权；配置顶层 `scim`
+- **SAML 2.0 SP 登录**：`/api/auth/saml/metadata`（SP 元数据）、`/api/auth/saml/start`（HTTP-Redirect AuthnRequest，state 与 Cookie 双重校验、限流）、`/api/auth/saml/acs`（HTTP-POST 断言消费：XML 签名验签、防断言包装（Reference 必须指向被签元素）、Conditions/Audience/Issuer 校验、允许域名、自动建号与邮箱关联）；`/api/auth/providers` 返回 `saml`；配置 `sso.saml`
+- **压测与安全回归**：新增 `scripts/loadtest.py`（标准库并发压测，输出 RPS 与 p50/p90/p95/p99 延迟）；新增网关安全回归测试（新控制台端点鉴权、Cookie 写操作 CSRF、通知跨用户隔离、提醒归属校验、SCIM filter 注入、SAML 未签名/错误签发者/受众不符）；版本号升至 0.5.1
+
 ### 设计缺陷修复（安全 / 多租户 / 数据层 / 一致性）
 - **聊天用量纳入计量**：Bot 每次模型调用经 `Manager.SetUsageSink` 汇总 Token 并写入 `usage_events`（含 request_id / 账号 / API Key / 模型 / 成本 / 耗时），与 `/v1` 网关共用月度配额与报表；例行任务触发的回合归属任务 owner
 - **防套餐自升级**：`POST /api/billing/subscription` 仅管理员可调用（普通用户 403，走订单确认流程）；`POST /api/team` 普通用户只能创建默认套餐团队；团队 `token_quota` 按 `plans.monthly_tokens` 初始化（此前恒为 0）

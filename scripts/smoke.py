@@ -344,7 +344,7 @@ def main():
         status, headers, body = client.request("GET", "/metrics")
         metrics_text = body.decode("utf-8")
         check(status == 200 and "text/plain" in headers.get("Content-Type", ""), "/metrics serves Prometheus text")
-        for needle in ('magicbot_http_requests_total{', 'magicbot_llm_tokens_total{', 'magicbot_tool_calls_total{', 'magicbot_build_info{version="0.5.0"} 1'):
+        for needle in ('magicbot_http_requests_total{', 'magicbot_llm_tokens_total{', 'magicbot_tool_calls_total{', 'magicbot_build_info{version="0.5.1"} 1'):
             check(needle in metrics_text, "/metrics contains " + needle)
 
         # --- Web console (React SPA embedded from web/dist) -------------

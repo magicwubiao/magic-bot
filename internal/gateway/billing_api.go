@@ -129,6 +129,14 @@ func (s *HTTPServer) handleBillingOrderByID(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusForbidden, "not allowed to access this order")
 		return
 	}
+	if len(parts) == 2 && parts[1] == "pay" {
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		s.startOrderPayment(w, r, order)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "confirm" {
 		if r.Method != http.MethodPost {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
