@@ -1,0 +1,136 @@
+{
+  "data_dir": "data",
+  "default_bot": "assistant",
+  "providers": {
+    "deepseek": {
+      "type": "openai",
+      "base_url": "https://api.deepseek.com/v1",
+      "api_key": "${DEEPSEEK_API_KEY}",
+      "model": "deepseek-chat",
+      "timeout_seconds": 180,
+      "max_retries": 2,
+      "max_concurrent": 16,
+      "embedding_model": "",
+      "stt_model": "",
+      "tts_model": "",
+      "tts_voice": "",
+      "image_model": ""
+    }
+  },
+  "bots": {
+    "assistant": {
+      "display_name": "小助手",
+      "provider": "deepseek",
+      "system_prompt": "你是一个友好、靠谱的 AI 助手，默认用中文回答。需要最新信息时先联网搜索；不确定的事不要编造；合适的用户信息可以记住。",
+      "max_history": 40,
+      "max_tool_rounds": 6,
+      "max_input_chars": 8000,
+      "max_context_chars": 32000,
+      "daily_token_limit": 0,
+      "inject_time": true,
+      "allow_private_hosts": false,
+      "tools": [],
+      "workspace": "",
+      "skills": [],
+      "connectors": [],
+      "ask_first": ["shell_exec", "workspace_delete", "email_send"],
+      "anti_jobs": [],
+      "allow_shell": true,
+      "email_address": ""
+    }
+  },
+  "routing": {
+    "rules": [],
+    "fallbacks": []
+  },
+  "connectors": {},
+  "billing": {
+    "default_plan": "free",
+    "plans": []
+  },
+  "sso": {
+    "enabled": false,
+    "issuer": "",
+    "client_id": "",
+    "client_secret": "",
+    "redirect_url": "",
+    "scopes": ["openid", "email", "profile"],
+    "auto_provision": true,
+    "default_role": "user",
+    "allowed_domains": [],
+    "label": "SSO"
+  },
+  "gateway": {
+    "max_concurrent_turns": 32,
+    "user_rate_limit_per_minute": 30,
+    "turn_timeout_seconds": 300,
+    "telegram": {
+      "enabled": false,
+      "token": "${TELEGRAM_BOT_TOKEN}",
+      "allow_groups": false,
+      "allowed_users": [],
+      "stream": true,
+      "bot": "assistant"
+    },
+    "http": {
+      "enabled": true,
+      "listen": "127.0.0.1:8765",
+      "api_key": "",
+      "enable_ui": true,
+      "bot": "assistant",
+      "rate_limit_per_minute": 120,
+      "rate_limit_burst": 30,
+      "max_body_bytes": 8388608,
+      "cors_origins": [],
+      "allow_registration": false,
+      "session_ttl_hours": 168,
+      "public_url": ""
+    },
+    "feishu": {
+      "enabled": false,
+      "app_id": "${FEISHU_APP_ID}",
+      "app_secret": "${FEISHU_APP_SECRET}",
+      "verification_token": "${FEISHU_VERIFICATION_TOKEN}",
+      "encrypt_key": "${FEISHU_ENCRYPT_KEY}",
+      "allowed_users": [],
+      "stream": false,
+      "bot": "assistant"
+    },
+    "dingtalk": {
+      "enabled": false,
+      "secret": "${DINGTALK_SECRET}",
+      "bot": "assistant"
+    },
+    "slack": {
+      "enabled": false,
+      "bot_token": "${SLACK_BOT_TOKEN}",
+      "signing_secret": "${SLACK_SIGNING_SECRET}",
+      "allowed_users": [],
+      "stream": true,
+      "bot": "assistant"
+    },
+    "email": {
+      "enabled": false,
+      "imap_host": "${EMAIL_IMAP_HOST}",
+      "imap_port": 993,
+      "smtp_host": "${EMAIL_SMTP_HOST}",
+      "smtp_port": 587,
+      "username": "${EMAIL_USERNAME}",
+      "password": "${EMAIL_PASSWORD}",
+      "from_name": "Magic Bot",
+      "poll_seconds": 30,
+      "bots": {}
+    },
+    "webhook_listen": "127.0.0.1:8766"
+  },
+  "pricing": {
+    "deepseek-chat": {
+      "prompt_per_million": 0.27,
+      "completion_per_million": 1.1
+    }
+  },
+  "safety": {
+    "banned_words": []
+  },
+  "mcp_servers": {}
+}

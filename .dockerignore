@@ -1,0 +1,12 @@
+.git
+.github
+.workbuddy
+bin
+data
+.smoke
+*.exe
+config.json
+.env
+*.tmp
+web/node_modules
+web/dist

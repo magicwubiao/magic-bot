@@ -1,0 +1,9 @@
+/bin/
+/data/
+/config.json
+*.exe
+*.corrupt
+.env
+/web/node_modules/
+/.workbuddy/
+/.smoke/

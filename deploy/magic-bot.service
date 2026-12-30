@@ -1,0 +1,30 @@
+[Unit]
+Description=magic-bot AI chat gateway
+Documentation=https://github.com/magicwubiao/magic-bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=magicbot
+Group=magicbot
+WorkingDirectory=/opt/magic-bot
+EnvironmentFile=-/opt/magic-bot/.env
+ExecStart=/opt/magic-bot/magic-bot -config /opt/magic-bot/config.json -log-format json
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/opt/magic-bot/data
+
+[Install]
+WantedBy=multi-user.target

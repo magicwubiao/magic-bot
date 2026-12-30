@@ -1,0 +1,223 @@
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import {
+  LogOut,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Sun,
+} from "lucide-react";
+import { GROUP_LABELS, GROUP_ORDER, NAV, titleFor } from "../nav";
+import { useApp } from "../context";
+import { LogoMark } from "./Logo";
+
+interface LayoutProps {
+  view: string;
+  children: ReactNode;
+}
+
+type Theme = "dark" | "light";
+
+function readTheme(): Theme {
+  try {
+    return localStorage.getItem("mb-theme") === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem("mb-side") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function useIsMobile(): boolean {
+  const [mobile, setMobile] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 960px)").matches : false,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 960px)");
+    const onChange = () => setMobile(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return mobile;
+}
+
+export function Layout({ view, children }: LayoutProps) {
+  const { me, user, isAdmin, navigate, logout } = useApp();
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  const isMobile = useIsMobile();
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("mb-theme", theme);
+    } catch {
+      /* storage may be unavailable */
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("mb-side", collapsed ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [collapsed]);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [view]);
+
+  const items = NAV.filter((n) => !n.adminOnly || isAdmin);
+  const groups = GROUP_ORDER.map((g) => ({
+    id: g,
+    label: GROUP_LABELS[g],
+    items: items.filter((n) => n.group === g),
+  })).filter((g) => g.items.length > 0);
+
+  const sidebarClass =
+    "sidebar" + (isMobile ? (mobileOpen ? " mobile-open" : "") : collapsed ? " collapsed" : "");
+  const showTopToggle = isMobile || collapsed;
+  const displayName = user?.name || user?.email || (me.source === "static" ? "静态密钥会话" : "匿名会话");
+  const initial = (user?.name || user?.email || "M").slice(0, 1);
+
+  function startNewChat() {
+    navigate("chat");
+    setMobileOpen(false);
+    window.dispatchEvent(new Event("mb:new-chat"));
+  }
+
+  return (
+    <div className="layout">
+      <aside className={sidebarClass} aria-label="主导航">
+        <div className="side-head">
+          <div className="brand">
+            <span className="brand-mark">
+              <LogoMark />
+            </span>
+            <span>Magic Bot</span>
+          </div>
+          {!isMobile ? (
+            <button
+              type="button"
+              className="icon-btn"
+              title="收起侧边栏"
+              aria-label="收起侧边栏"
+              onClick={() => setCollapsed(true)}
+            >
+              <PanelLeftClose size={16} />
+            </button>
+          ) : null}
+        </div>
+
+        <button type="button" className="side-new" onClick={startNewChat}>
+          <Plus size={16} />
+          新对话
+        </button>
+
+        <nav className="nav">
+          {groups.map((g) => (
+            <div key={g.id}>
+              <div className="side-group">{g.label}</div>
+              {g.items.map((n) => {
+                const Icon = n.icon;
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    className={"nav-item" + (view === n.id ? " active" : "")}
+                    onClick={() => {
+                      navigate(n.id);
+                      setMobileOpen(false);
+                    }}
+                  >
+                    <span className="nav-ico">
+                      <Icon size={16} />
+                    </span>
+                    {n.label}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="side-foot">
+          <div className="side-user-card">
+            <span className="avatar">{initial}</span>
+            <div className="side-user-meta">
+              <div className="side-user-name">{displayName}</div>
+              <div className="side-user-mail">{user?.email || `role: ${user?.role || "guest"}`}</div>
+            </div>
+            <button
+              type="button"
+              className="icon-btn"
+              title="退出登录"
+              aria-label="退出登录"
+              onClick={() => void logout()}
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
+          <div className="side-version">Magic Bot {me.version ? `v${me.version}` : ""}</div>
+        </div>
+      </aside>
+
+      {isMobile && mobileOpen ? (
+        <div className="side-backdrop" onClick={() => setMobileOpen(false)} />
+      ) : null}
+
+      <main className="main">
+        <header className="topbar">
+          <div className="topbar-left">
+            {showTopToggle ? (
+              <button
+                type="button"
+                className="icon-btn"
+                title={isMobile ? "打开导航" : "展开侧边栏"}
+                aria-label={isMobile ? "打开导航" : "展开侧边栏"}
+                onClick={() => {
+                  if (isMobile) {
+                    setMobileOpen((v) => !v);
+                  } else {
+                    setCollapsed(false);
+                  }
+                }}
+              >
+                {isMobile ? <Menu size={17} /> : <PanelLeftOpen size={16} />}
+              </button>
+            ) : null}
+            <h1>{titleFor(view)}</h1>
+          </div>
+          <div className="topbar-right">
+            <button
+              type="button"
+              className="icon-btn"
+              title={theme === "dark" ? "切换到浅色" : "切换到深色"}
+              aria-label="切换主题"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            >
+              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+            <div className="who">
+              {user?.name ? `${user.name} · ` : ""}
+              <span className={"badge" + (user?.role === "admin" ? " accent" : "")}>
+                {user?.role || "guest"}
+              </span>
+            </div>
+          </div>
+        </header>
+        <section className={"view" + (view === "chat" ? " view-chat" : "")}>{children}</section>
+      </main>
+    </div>
+  );
+}
