@@ -44,6 +44,8 @@ export function TemplatesPage() {
   const [model, setModel] = useState("");
   const [tools, setTools] = useState("");
   const [isPublic, setIsPublic] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -102,10 +104,12 @@ export function TemplatesPage() {
   }
 
   async function save() {
+    if (saving) return;
     if (!name.trim() || !prompt.trim()) {
       toast(tr("名称和系统提示词不能为空"), true);
       return;
     }
+    setSaving(true);
     const body = {
       name: name.trim(),
       category: category.trim(),
@@ -132,10 +136,13 @@ export function TemplatesPage() {
           : tr("发布失败：{error}", { error: errMsg(e) }),
         true,
       );
+    } finally {
+      setSaving(false);
     }
   }
 
   async function install(t: Template) {
+    if (pending) return;
     const botName = await promptDialog({
       title: tr("安装模板"),
       message: tr("新机器人的名称（小写字母、数字、中划线）："),
@@ -148,6 +155,7 @@ export function TemplatesPage() {
     if (botName === null) return;
     const trimmed = botName.trim();
     if (!trimmed) return;
+    setPending("i" + t.id);
     try {
       const d = await api<{ bot?: string }>("/api/templates/" + t.id + "/install", {
         method: "POST",
@@ -158,10 +166,13 @@ export function TemplatesPage() {
       await load();
     } catch (e) {
       toast(tr("安装失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
   async function remove(t: Template) {
+    if (pending) return;
     if (
       !(await confirmDialog({
         title: tr("删除模板"),
@@ -171,6 +182,7 @@ export function TemplatesPage() {
       }))
     )
       return;
+    setPending("r" + t.id);
     try {
       await api("/api/templates/" + t.id, { method: "DELETE" });
       toast(tr("已删除"));
@@ -178,6 +190,8 @@ export function TemplatesPage() {
       await load();
     } catch (e) {
       toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
@@ -285,8 +299,8 @@ export function TemplatesPage() {
             />
             {tr("公开到市场")}</label>
         </div>
-        <button type="button" className="btn" onClick={() => void save()}>
-          {editingId !== null ? tr("保存修改") : tr("发布模板")}
+        <button type="button" className="btn" disabled={saving} onClick={() => void save()}>
+          {saving ? tr("保存中…") : editingId !== null ? tr("保存修改") : tr("发布模板")}
         </button>
         {editingId !== null ? (
           <button type="button" className="btn ghost" onClick={resetForm}>
@@ -327,14 +341,29 @@ export function TemplatesPage() {
                   <td className="mono">{t.author || "—"}</td>
                   <td>{fmtNum(t.installs)}</td>
                   <td className="nowrap">
-                    <button type="button" className="btn sm" onClick={() => void install(t)}>
-                      {tr("安装为机器人")}</button>{" "}
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={pending === "i" + t.id}
+                      onClick={() => void install(t)}
+                    >
+                      {pending === "i" + t.id ? tr("处理中…") : tr("安装为机器人")}</button>{" "}
                     {canManage(t) ? (
                       <>
-                        <button type="button" className="btn ghost sm" onClick={() => startEdit(t)}>
+                        <button
+                          type="button"
+                          className="btn ghost sm"
+                          disabled={!!pending}
+                          onClick={() => startEdit(t)}
+                        >
                           {tr("编辑")}</button>{" "}
-                        <button type="button" className="btn danger sm" onClick={() => void remove(t)}>
-                          {tr("删除")}</button>
+                        <button
+                          type="button"
+                          className="btn danger sm"
+                          disabled={pending === "r" + t.id}
+                          onClick={() => void remove(t)}
+                        >
+                          {pending === "r" + t.id ? tr("处理中…") : tr("删除")}</button>
                       </>
                     ) : null}
                   </td>

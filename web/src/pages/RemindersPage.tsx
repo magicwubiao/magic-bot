@@ -22,6 +22,7 @@ export function RemindersPage() {
   const [when, setWhen] = useState("");
   const [bot, setBot] = useState("");
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -39,6 +40,7 @@ export function RemindersPage() {
   }, [load]);
 
   async function create() {
+    if (busy) return;
     if (!text.trim() || !when.trim()) {
       toast(tr("请填写提醒内容和时间"), true);
       return;
@@ -71,12 +73,15 @@ export function RemindersPage() {
       }))
     )
       return;
+    setRemoving(id);
     try {
       await api("/api/reminders/" + encodeURIComponent(id), { method: "DELETE" });
       toast(tr("已取消"));
       await load();
     } catch (e) {
       toast(tr("取消失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setRemoving("");
     }
   }
 
@@ -90,7 +95,13 @@ export function RemindersPage() {
           {tr("到点后会在右上角通知中心（站内推送）提醒你，同时可通过对话中的 remind 工具由模型自动创建。")}{" "}
           {tr("时间支持")} <span className="mono">10m</span>{tr("、")}<span className="mono">2h</span>{tr("、")}
           <span className="mono">15:30</span>{tr("、")}<span className="mono">2026-12-31 09:00</span> {tr("或 RFC3339。")}</div>
-        <div className="inline-form">
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create();
+          }}
+        >
           <div className="field">
             <label>{tr("提醒内容")}</label>
             <input
@@ -119,10 +130,10 @@ export function RemindersPage() {
               ))}
             </select>
           </div>
-          <button type="button" className="btn" disabled={busy} onClick={() => void create()}>
+          <button type="submit" className="btn" disabled={busy}>
             {busy ? tr("创建中…") : tr("创建提醒")}
           </button>
-        </div>
+        </form>
       </div>
 
       <div className="panel">
@@ -153,8 +164,13 @@ export function RemindersPage() {
                     <td>{r.bot || "-"}</td>
                     <td>{r.platform}</td>
                     <td>
-                      <button type="button" className="btn ghost sm" onClick={() => void remove(r.id)}>
-                        {tr("取消")}</button>
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        disabled={removing === r.id}
+                        onClick={() => void remove(r.id)}
+                      >
+                        {removing === r.id ? tr("处理中…") : tr("取消")}</button>
                     </td>
                   </tr>
                 ))}

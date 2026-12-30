@@ -46,6 +46,7 @@ export function WorkspacePage() {
   const [isNew, setIsNew] = useState(false);
   const [content, setContent] = useState("");
   const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState("");
 
   const loadDir = useCallback(
     async (b: string, dir: string) => {
@@ -166,6 +167,7 @@ export function WorkspacePage() {
   }
 
   async function removeEntry(e: Entry) {
+    if (removing) return;
     const tip = e.dir ? tr("删除目录 {path} 及其中所有文件？", { path: e.path }) : tr("删除文件 {path}？", { path: e.path });
     if (
       !(await confirmDialog({
@@ -176,6 +178,7 @@ export function WorkspacePage() {
       }))
     )
       return;
+    setRemoving(e.path);
     try {
       await api(
         "/api/workspaces/" +
@@ -192,6 +195,8 @@ export function WorkspacePage() {
       await loadDir(bot, path);
     } catch (err) {
       toast(tr("删除失败：{error}", { error: errMsg(err) }), true);
+    } finally {
+      setRemoving("");
     }
   }
 
@@ -285,8 +290,13 @@ export function WorkspacePage() {
                             <button type="button" className="btn ghost sm" onClick={() => download(e)}>
                               {tr("下载")}</button>
                           ) : null}{" "}
-                          <button type="button" className="btn danger sm" onClick={() => void removeEntry(e)}>
-                            {tr("删除")}</button>
+                          <button
+                            type="button"
+                            className="btn danger sm"
+                            disabled={removing === e.path}
+                            onClick={() => void removeEntry(e)}
+                          >
+                            {removing === e.path ? tr("处理中…") : tr("删除")}</button>
                         </td>
                       </tr>
                     ))}

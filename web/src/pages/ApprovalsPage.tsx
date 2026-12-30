@@ -39,7 +39,8 @@ export function ApprovalsPage() {
   }, [load]);
 
   async function resolve(a: Approval, approve: boolean) {
-    setResolving(a.id);
+    if (resolving) return;
+    setResolving(a.id + (approve ? ":yes" : ":no"));
     try {
       await api("/api/approvals/" + encodeURIComponent(a.id) + "/resolve", {
         method: "POST",
@@ -100,17 +101,19 @@ export function ApprovalsPage() {
                           <button
                             type="button"
                             className="btn sm"
-                            disabled={resolving === a.id}
+                            disabled={!!resolving}
                             onClick={() => void resolve(a, true)}
                           >
-                            {tr("通过")}</button>{" "}
+                            {resolving === a.id + ":yes" ? tr("处理中…") : tr("通过")}
+                          </button>{" "}
                           <button
                             type="button"
                             className="btn danger sm"
-                            disabled={resolving === a.id}
+                            disabled={!!resolving}
                             onClick={() => void resolve(a, false)}
                           >
-                            {tr("拒绝")}</button>
+                            {resolving === a.id + ":no" ? tr("处理中…") : tr("拒绝")}
+                          </button>
                         </>
                       ) : (
                         <span className="muted">

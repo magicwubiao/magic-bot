@@ -36,6 +36,8 @@ export function RoutinesPage() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [loading, setLoading] = useState(true);
   const [runningId, setRunningId] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [acting, setActing] = useState("");
 
   const [name, setName] = useState("");
   const [bot, setBot] = useState("");
@@ -85,6 +87,8 @@ export function RoutinesPage() {
   }, [runsFor, toast]);
 
   async function create() {
+    if (creating) return;
+    setCreating(true);
     try {
       await api("/api/routines", {
         method: "POST",
@@ -110,6 +114,8 @@ export function RoutinesPage() {
       await load();
     } catch (e) {
       toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -132,7 +138,9 @@ export function RoutinesPage() {
   }
 
   async function toggle(rt: Routine) {
+    if (acting) return;
     const action = rt.enabled ? "pause" : "resume";
+    setActing("t" + rt.id);
     try {
       await api("/api/routines/" + encodeURIComponent(rt.id) + "/" + action, {
         method: "POST",
@@ -142,10 +150,13 @@ export function RoutinesPage() {
       await load();
     } catch (e) {
       toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setActing("");
     }
   }
 
   async function remove(rt: Routine) {
+    if (acting) return;
     if (
       !(await confirmDialog({
         title: tr("删除例行任务"),
@@ -155,6 +166,7 @@ export function RoutinesPage() {
       }))
     )
       return;
+    setActing("d" + rt.id);
     try {
       await api("/api/routines/" + encodeURIComponent(rt.id), { method: "DELETE" });
       toast(tr("已删除"));
@@ -162,6 +174,8 @@ export function RoutinesPage() {
       await load();
     } catch (e) {
       toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setActing("");
     }
   }
 
@@ -175,7 +189,13 @@ export function RoutinesPage() {
         <p className="panel-sub">
           {tr("按 cron 定时或外部事件（POST /api/events/<name>）触发机器人执行 prompt，并可把结果发送回指定渠道。prompt 可用 {{event}} 与 {{payload}} 占位符。")}
         </p>
-        <div className="inline-form">
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create();
+          }}
+        >
           <div className="field small">
             <label>{tr("名称")}</label>
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("每日简报")} />
@@ -225,9 +245,10 @@ export function RoutinesPage() {
               placeholder={tr("总结 {{event}}：{{payload}}")}
             />
           </div>
-          <button type="button" className="btn" onClick={() => void create()}>
-            {tr("创建例行任务")}</button>
-        </div>
+          <button type="submit" className="btn" disabled={creating}>
+            {creating ? tr("创建中…") : tr("创建例行任务")}
+          </button>
+        </form>
         {loading ? (
           <div className="loading">{tr("加载中…")}</div>
         ) : list.length ? (
@@ -284,16 +305,18 @@ export function RoutinesPage() {
                         <button
                           type="button"
                           className="btn ghost sm"
+                          disabled={acting === "t" + r.id}
                           onClick={() => void toggle(r)}
                         >
-                          {r.enabled ? tr("暂停") : tr("恢复")}
+                          {acting === "t" + r.id ? tr("处理中…") : r.enabled ? tr("暂停") : tr("恢复")}
                         </button>{" "}
                         <button
                           type="button"
                           className="btn danger sm"
+                          disabled={acting === "d" + r.id}
                           onClick={() => void remove(r)}
                         >
-                          {tr("删除")}</button>
+                          {acting === "d" + r.id ? tr("处理中…") : tr("删除")}</button>
                       </td>
                     </tr>
                   );

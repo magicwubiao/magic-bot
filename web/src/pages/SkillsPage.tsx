@@ -22,6 +22,8 @@ export function SkillsPage() {
   const [desc, setDesc] = useState("");
   const [content, setContent] = useState("");
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -39,6 +41,12 @@ export function SkillsPage() {
   }, [load]);
 
   async function save() {
+    if (saving) return;
+    if (!name.trim()) {
+      toast(tr("请填写技能名称"), true);
+      return;
+    }
+    setSaving(true);
     try {
       await api("/api/skills", {
         method: "POST",
@@ -51,21 +59,28 @@ export function SkillsPage() {
       await load();
     } catch (e) {
       toast(tr("保存失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setSaving(false);
     }
   }
 
   async function toggle(s: Skill) {
+    if (pending) return;
     const enabled = !s.enabled;
+    setPending("t" + s.id);
     try {
       await api("/api/skills/" + s.id, { method: "PATCH", body: { enabled } });
       toast(enabled ? tr("已启用") : tr("已停用"));
       await load();
     } catch (e) {
       toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
   async function remove(s: Skill) {
+    if (pending) return;
     if (
       !(await confirmDialog({
         title: tr("删除技能"),
@@ -75,12 +90,15 @@ export function SkillsPage() {
       }))
     )
       return;
+    setPending("d" + s.id);
     try {
       await api("/api/skills/" + s.id, { method: "DELETE" });
       toast(tr("已删除"));
       await load();
     } catch (e) {
       toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
@@ -109,8 +127,8 @@ export function SkillsPage() {
             placeholder="1. ..."
           />
         </div>
-        <button type="button" className="btn" onClick={() => void save()}>
-          {tr("保存技能")}</button>
+        <button type="button" className="btn" disabled={saving} onClick={() => void save()}>
+          {saving ? tr("保存中…") : tr("保存技能")}</button>
       </div>
       {loading ? (
         <div className="loading">{tr("加载中…")}</div>
@@ -141,11 +159,21 @@ export function SkillsPage() {
                   </td>
                   <td className="nowrap">{fmtTime(s.updated_at)}</td>
                   <td className="nowrap">
-                    <button type="button" className="btn ghost sm" onClick={() => void toggle(s)}>
-                      {s.enabled ? tr("停用") : tr("启用")}
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      disabled={pending === "t" + s.id}
+                      onClick={() => void toggle(s)}
+                    >
+                      {pending === "t" + s.id ? tr("处理中…") : s.enabled ? tr("停用") : tr("启用")}
                     </button>{" "}
-                    <button type="button" className="btn danger sm" onClick={() => void remove(s)}>
-                      {tr("删除")}</button>
+                    <button
+                      type="button"
+                      className="btn danger sm"
+                      disabled={pending === "d" + s.id}
+                      onClick={() => void remove(s)}
+                    >
+                      {pending === "d" + s.id ? tr("处理中…") : tr("删除")}</button>
                   </td>
                 </tr>
               ))}

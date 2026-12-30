@@ -24,6 +24,7 @@ export function ConnectorsPage() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
+  const [disconnecting, setDisconnecting] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -45,6 +46,7 @@ export function ConnectorsPage() {
   }, [load]);
 
   async function disconnect(a: Account) {
+    if (disconnecting) return;
     if (
       !(await confirmDialog({
         title: tr("断开账号"),
@@ -54,12 +56,15 @@ export function ConnectorsPage() {
       }))
     )
       return;
+    setDisconnecting(String(a.id));
     try {
       await api("/api/oauth/accounts/" + a.id, { method: "DELETE" });
       toast(tr("已断开"));
       await load();
     } catch (e) {
       toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setDisconnecting("");
     }
   }
 
@@ -128,9 +133,10 @@ export function ConnectorsPage() {
                       <button
                         type="button"
                         className="btn danger sm"
+                        disabled={disconnecting === String(a.id)}
                         onClick={() => void disconnect(a)}
                       >
-                        {tr("断开")}</button>
+                        {disconnecting === String(a.id) ? tr("处理中…") : tr("断开")}</button>
                     </td>
                   </tr>
                 ))}

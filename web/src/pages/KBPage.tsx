@@ -45,6 +45,9 @@ export function KBPage() {
   const [docContent, setDocContent] = useState("");
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  const [kbBusy, setKbBusy] = useState(false);
+  const [docBusy, setDocBusy] = useState(false);
+  const [removing, setRemoving] = useState("");
   const [uploadNote, setUploadNote] = useState("");
 
   const loadList = useCallback(async () => {
@@ -82,11 +85,13 @@ export function KBPage() {
   }, [currentId, loadDetail]);
 
   async function createKB() {
+    if (kbBusy) return;
     const name = kbName.trim();
     if (!name) {
       toast(tr("请填写知识库名称"), true);
       return;
     }
+    setKbBusy(true);
     try {
       const data = await api<{ knowledge_base?: KB }>("/api/kb", {
         method: "POST",
@@ -99,11 +104,13 @@ export function KBPage() {
       if (data.knowledge_base) setCurrentId(data.knowledge_base.id);
     } catch (e) {
       toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setKbBusy(false);
     }
   }
 
   async function deleteKB() {
-    if (!current) return;
+    if (!current || removing) return;
     if (
       !(await confirmDialog({
         title: tr("删除知识库"),
@@ -113,6 +120,7 @@ export function KBPage() {
       }))
     )
       return;
+    setRemoving("kb");
     try {
       await api("/api/kb/" + current.kb.id, { method: "DELETE" });
       setCurrentId(null);
@@ -121,27 +129,34 @@ export function KBPage() {
       await loadList();
     } catch (e) {
       toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setRemoving("");
     }
   }
 
-  async function addDoc(title: string, content: string) {
-    if (!current) return;
+  async function addDoc(title: string, content: string, fromForm = false) {
+    if (!current || docBusy) return;
     if (!content.trim()) {
       toast(tr("请填写文档内容"), true);
       return;
     }
+    setDocBusy(true);
     try {
       await api("/api/kb/" + current.kb.id + "/documents", {
         method: "POST",
         body: { title: title || tr("未命名文档"), content, mime: "text/plain" },
       });
       toast(tr("文档已入库"));
-      setDocTitle("");
-      setDocContent("");
+      if (fromForm) {
+        setDocTitle("");
+        setDocContent("");
+      }
       await loadDetail(current.kb.id);
       await loadList();
     } catch (e) {
       toast(tr("入库失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setDocBusy(false);
     }
   }
 
@@ -165,7 +180,7 @@ export function KBPage() {
   }
 
   async function deleteDoc(doc: KBDoc) {
-    if (!current) return;
+    if (!current || removing) return;
     if (
       !(await confirmDialog({
         title: tr("删除文档"),
@@ -175,6 +190,7 @@ export function KBPage() {
       }))
     )
       return;
+    setRemoving("doc:" + doc.id);
     try {
       await api("/api/kb/" + current.kb.id + "/documents/" + doc.id, { method: "DELETE" });
       toast(tr("文档已删除"));
@@ -182,11 +198,13 @@ export function KBPage() {
       await loadList();
     } catch (e) {
       toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setRemoving("");
     }
   }
 
   async function search() {
-    if (!current) return;
+    if (!current || searching) return;
     const q = query.trim();
     if (!q) {
       toast(tr("请输入检索内容"), true);
@@ -212,8 +230,15 @@ export function KBPage() {
         <div className="panel-head">
           <h2>{tr("知识库")}</h2>
         </div>
-        <div className="inline-form" style={{ marginBottom: 12 }}>
-          <div className="field">
+        <form
+          className="inline-form"
+          style={{ marginBottom: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void createKB();
+          }}
+        >
+          <div className="field" style={{ flexBasis: "100%" }}>
             <label>{tr("名称")}</label>
             <input
               value={kbName}
@@ -222,8 +247,6 @@ export function KBPage() {
               onChange={(e) => setKbName(e.target.value)}
             />
           </div>
-        </div>
-        <div className="inline-form" style={{ marginBottom: 12 }}>
           <div className="field">
             <label>{tr("描述")}</label>
             <input
@@ -233,9 +256,10 @@ export function KBPage() {
               onChange={(e) => setKbDesc(e.target.value)}
             />
           </div>
-          <button type="button" className="btn" onClick={() => void createKB()}>
-            {tr("创建")}</button>
-        </div>
+          <button type="submit" className="btn" disabled={kbBusy}>
+            {kbBusy ? tr("创建中…") : tr("创建")}
+          </button>
+        </form>
         <div>
           {list.length ? (
             list.map((k) => (
@@ -278,13 +302,24 @@ export function KBPage() {
                     : tr(" · 关键词检索模式")}
                 </div>
               </div>
-              <button type="button" className="btn danger sm" onClick={() => void deleteKB()}>
-                {tr("删除知识库")}</button>
+              <button
+                type="button"
+                className="btn danger sm"
+                disabled={removing === "kb"}
+                onClick={() => void deleteKB()}
+              >
+                {removing === "kb" ? tr("处理中…") : tr("删除知识库")}</button>
             </div>
             <div className="panel-sub" style={{ marginTop: 8 }}>
               {tr("支持粘贴文本或上传纯文本文件（.txt / .md / .csv / .json 等），单文档上限 4 MiB。")}</div>
             {uploadNote ? <div className="note">{uploadNote}</div> : null}
-            <div className="inline-form">
+            <form
+              className="inline-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void addDoc(docTitle.trim() || tr("未命名文档"), docContent, true);
+              }}
+            >
               <div className="field small">
                 <label>{tr("文档标题")}</label>
                 <input
@@ -303,23 +338,19 @@ export function KBPage() {
                   onChange={(e) => setDocContent(e.target.value)}
                 />
               </div>
-            </div>
-            <div className="inline-form">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void addDoc(docTitle.trim() || tr("未命名文档"), docContent)}
-              >
-                {tr("保存文档")}</button>
+              <button type="submit" className="btn" disabled={docBusy}>
+                {docBusy ? tr("保存中…") : tr("保存文档")}
+              </button>
               <label className="btn ghost" style={{ cursor: "pointer" }}>
-                {tr("上传文本文件")}{" "}<input
+                {tr("上传文本文件")}{" "}
+                <input
                   type="file"
                   accept=".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,text/plain"
                   style={{ display: "none" }}
                   onChange={(e) => void onFile(e)}
                 />
               </label>
-            </div>
+            </form>
 
             <div className="panel-head" style={{ marginTop: 6 }}>
               <h2>{tr("文档")}</h2>
@@ -364,9 +395,10 @@ export function KBPage() {
                           <button
                             type="button"
                             className="btn danger sm"
+                            disabled={removing === "doc:" + d.id}
                             onClick={() => void deleteDoc(d)}
                           >
-                            {tr("删除")}</button>
+                            {removing === "doc:" + d.id ? tr("处理中…") : tr("删除")}</button>
                         </td>
                       </tr>
                     ))}
@@ -380,20 +412,24 @@ export function KBPage() {
             <div className="panel-head" style={{ marginTop: 18 }}>
               <h2>{tr("检索测试")}</h2>
             </div>
-            <div className="inline-form">
+            <form
+              className="inline-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void search();
+              }}
+            >
               <div className="field" style={{ flex: 1 }}>
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={tr("输入问题或关键词，测试检索效果")}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void search();
-                  }}
                 />
               </div>
-              <button type="button" className="btn ghost" disabled={searching} onClick={() => void search()}>
-                {tr("检索")}</button>
-            </div>
+              <button type="submit" className="btn ghost" disabled={searching}>
+                {searching ? tr("请稍候…") : tr("检索")}
+              </button>
+            </form>
             {hits ? (
               hits.length ? (
                 hits.map((h, i) => (

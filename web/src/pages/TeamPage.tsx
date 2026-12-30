@@ -71,6 +71,7 @@ export function TeamPage() {
   const [inviteUrl, setInviteUrl] = useState("");
   const [inviteToken, setInviteToken] = useState("");
   const [accepting, setAccepting] = useState(false);
+  const [pending, setPending] = useState("");
 
   useEffect(() => {
     const m = /accept-invite\?token=([A-Za-z0-9_-]+)/.exec(window.location.hash || "");
@@ -112,6 +113,7 @@ export function TeamPage() {
   }, [load]);
 
   async function switchPlan(plan: string) {
+    if (pending) return;
     if (
       !(await confirmDialog({
         title: tr("切换套餐"),
@@ -120,6 +122,7 @@ export function TeamPage() {
       }))
     )
       return;
+    setPending("plan:" + plan);
     try {
       const res = await api<{ plan?: string; order?: Order | null }>("/api/billing/orders", {
         method: "POST",
@@ -133,10 +136,13 @@ export function TeamPage() {
       await load();
     } catch (e) {
       toast(tr("切换失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
   async function confirmOrder(o: Order) {
+    if (pending) return;
     if (
       !(await confirmDialog({
         title: tr("确认订单"),
@@ -145,16 +151,20 @@ export function TeamPage() {
       }))
     )
       return;
+    setPending("order:" + o.id);
     try {
       await api("/api/billing/orders/" + o.id + "/confirm", { method: "POST", body: {} });
       toast(tr("订单已确认，套餐已生效"));
       await load();
     } catch (e) {
       toast(tr("确认失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
   async function cancelOrder(o: Order) {
+    if (pending) return;
     if (
       !(await confirmDialog({
         title: tr("取消订单"),
@@ -165,20 +175,25 @@ export function TeamPage() {
       }))
     )
       return;
+    setPending("order:" + o.id);
     try {
       await api("/api/billing/orders/" + o.id, { method: "DELETE" });
       toast(tr("订单已取消"));
       await load();
     } catch (e) {
       toast(tr("取消失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
   async function createInvite() {
+    if (pending) return;
     if (!invEmail.trim()) {
       toast(tr("请输入被邀请人邮箱"), true);
       return;
     }
+    setPending("invite:new");
     try {
       const res = await api<{ invite?: Invite; invite_url?: string; email_sent?: boolean }>(
         "/api/team/invites",
@@ -190,10 +205,13 @@ export function TeamPage() {
       await load();
     } catch (e) {
       toast(tr("创建邀请失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
   async function revokeInvite(inv: Invite) {
+    if (pending) return;
     if (
       !(await confirmDialog({
         title: tr("撤销邀请"),
@@ -203,12 +221,15 @@ export function TeamPage() {
       }))
     )
       return;
+    setPending("invite:" + inv.id);
     try {
       await api("/api/team/invites/" + inv.id, { method: "DELETE" });
       toast(tr("邀请已撤销"));
       await load();
     } catch (e) {
       toast(tr("撤销失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
@@ -234,6 +255,8 @@ export function TeamPage() {
   }
 
   async function createTeam() {
+    if (pending) return;
+    setPending("team:new");
     try {
       await api("/api/team", {
         method: "POST",
@@ -244,10 +267,14 @@ export function TeamPage() {
       await load();
     } catch (e) {
       toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
   async function addMember() {
+    if (pending) return;
+    setPending("member:new");
     try {
       await api("/api/team/members", {
         method: "POST",
@@ -258,10 +285,13 @@ export function TeamPage() {
       await load();
     } catch (e) {
       toast(tr("添加失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
   async function removeMember(m: Member) {
+    if (pending) return;
     if (
       !(await confirmDialog({
         title: tr("移出成员"),
@@ -271,12 +301,15 @@ export function TeamPage() {
       }))
     )
       return;
+    setPending("member:" + m.user_id);
     try {
       await api("/api/team/members/" + m.user_id, { method: "DELETE" });
       toast(tr("已移除"));
       await load();
     } catch (e) {
       toast(tr("移除失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
     }
   }
 
@@ -352,10 +385,10 @@ export function TeamPage() {
                         <button
                           type="button"
                           className="btn ghost sm"
-                          disabled={active}
+                          disabled={active || !!pending}
                           onClick={() => void switchPlan(p.id)}
                         >
-                          {tr("切换")}</button>
+                          {pending === "plan:" + p.id ? tr("处理中…") : tr("切换")}</button>
                       </td>
                     </tr>
                   );
@@ -401,12 +434,22 @@ export function TeamPage() {
                     <td className="nowrap">
                       {o.status === "pending" ? (
                         <>
-                          <button type="button" className="btn ghost sm" onClick={() => void cancelOrder(o)}>
-                            {tr("取消")}</button>
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            disabled={pending === "order:" + o.id}
+                            onClick={() => void cancelOrder(o)}
+                          >
+                            {pending === "order:" + o.id ? tr("处理中…") : tr("取消")}</button>
                           {isAdmin ? (
                             <>
                               {" "}
-                              <button type="button" className="btn sm" onClick={() => void confirmOrder(o)}>
+                              <button
+                                type="button"
+                                className="btn sm"
+                                disabled={pending === "order:" + o.id}
+                                onClick={() => void confirmOrder(o)}
+                              >
                                 {tr("确认收款")}</button>
                             </>
                           ) : null}
@@ -450,8 +493,13 @@ export function TeamPage() {
                 <option value="admin">admin</option>
               </select>
             </div>
-            <button type="button" className="btn" onClick={() => void addMember()}>
-              {tr("添加成员")}</button>
+            <button
+              type="button"
+              className="btn"
+              disabled={pending === "member:new"}
+              onClick={() => void addMember()}
+            >
+              {pending === "member:new" ? tr("处理中…") : tr("添加成员")}</button>
           </div>
           <div className="table-wrap">
             <table>
@@ -480,9 +528,10 @@ export function TeamPage() {
                         <button
                           type="button"
                           className="btn danger sm"
+                          disabled={pending === "member:" + m.user_id}
                           onClick={() => void removeMember(m)}
                         >
-                          {tr("移除")}</button>
+                          {pending === "member:" + m.user_id ? tr("处理中…") : tr("移除")}</button>
                       )}
                     </td>
                   </tr>
@@ -512,8 +561,13 @@ export function TeamPage() {
                 <option value="admin">admin</option>
               </select>
             </div>
-            <button type="button" className="btn" onClick={() => void createInvite()}>
-              {tr("创建邀请")}</button>
+            <button
+              type="button"
+              className="btn"
+              disabled={pending === "invite:new"}
+              onClick={() => void createInvite()}
+            >
+              {pending === "invite:new" ? tr("处理中…") : tr("创建邀请")}</button>
           </div>
           {inviteUrl ? (
             <div className="field">
@@ -546,8 +600,13 @@ export function TeamPage() {
                         {inv.accepted_at ? (
                           <span className="muted">—</span>
                         ) : (
-                          <button type="button" className="btn danger sm" onClick={() => void revokeInvite(inv)}>
-                            {tr("撤销")}</button>
+                          <button
+                            type="button"
+                            className="btn danger sm"
+                            disabled={pending === "invite:" + inv.id}
+                            onClick={() => void revokeInvite(inv)}
+                          >
+                            {pending === "invite:" + inv.id ? tr("处理中…") : tr("撤销")}</button>
                         )}
                       </td>
                     </tr>
@@ -582,8 +641,13 @@ export function TeamPage() {
                 ))}
               </select>
             </div>
-            <button type="button" className="btn" onClick={() => void createTeam()}>
-              {tr("创建团队")}</button>
+            <button
+              type="button"
+              className="btn"
+              disabled={pending === "team:new"}
+              onClick={() => void createTeam()}
+            >
+              {pending === "team:new" ? tr("处理中…") : tr("创建团队")}</button>
           </div>
         </div>
       )}

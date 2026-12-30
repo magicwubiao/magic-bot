@@ -46,6 +46,8 @@ export function AdminPage() {
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("user");
   const [quota, setQuota] = useState("0");
+  const [creating, setCreating] = useState(false);
+  const [busyUser, setBusyUser] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -69,6 +71,8 @@ export function AdminPage() {
   }, [load]);
 
   async function createUser() {
+    if (creating) return;
+    setCreating(true);
     try {
       await api("/api/admin/users", {
         method: "POST",
@@ -89,16 +93,22 @@ export function AdminPage() {
       await load();
     } catch (e) {
       toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setCreating(false);
     }
   }
 
   async function patchUser(id: number, body: Record<string, unknown>) {
+    if (busyUser !== null) return;
+    setBusyUser(id);
     try {
       await api("/api/admin/users/" + id, { method: "PATCH", body });
       toast(tr("已保存"));
       await load();
     } catch (e) {
       toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setBusyUser(null);
     }
   }
 
@@ -155,8 +165,8 @@ export function AdminPage() {
               onChange={(e) => setQuota(e.target.value)}
             />
           </div>
-          <button type="button" className="btn" onClick={() => void createUser()}>
-            {tr("创建用户")}</button>
+          <button type="button" className="btn" disabled={creating} onClick={() => void createUser()}>
+            {creating ? tr("创建中…") : tr("创建用户")}</button>
         </div>
         <div className="table-wrap">
           <table>
@@ -209,6 +219,7 @@ export function AdminPage() {
                       <button
                         type="button"
                         className="btn ghost sm"
+                        disabled={busyUser === u.id}
                         onClick={async () => {
                           const next = u.role === "admin" ? "user" : "admin";
                           if (
@@ -228,6 +239,7 @@ export function AdminPage() {
                       <button
                         type="button"
                         className="btn ghost sm"
+                        disabled={busyUser === u.id}
                         onClick={async () => {
                           const next = u.status === "active" ? "disabled" : "active";
                           if (
@@ -247,6 +259,7 @@ export function AdminPage() {
                       <button
                         type="button"
                         className="btn ghost sm"
+                        disabled={busyUser === u.id}
                         onClick={async () => {
                           const raw = await promptDialog({
                             title: tr("设置月度 Token 配额"),
@@ -269,6 +282,7 @@ export function AdminPage() {
                       <button
                         type="button"
                         className="btn ghost sm"
+                        disabled={busyUser === u.id}
                         onClick={async () => {
                           const pw = await promptDialog({
                             title: tr("重置用户密码"),

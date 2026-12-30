@@ -55,7 +55,7 @@ interface PricingRow {
 }
 
 export function UsagePage() {
-  const { isAdmin } = useApp();
+  const { isAdmin, toast } = useApp();
   const [days, setDays] = useState(30);
   const [allUsers, setAllUsers] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -67,6 +67,8 @@ export function UsagePage() {
   const [ovCompletion, setOvCompletion] = useState("");
   const [tick, setTick] = useState(0);
   const [error, setError] = useState("");
+  const [savingOv, setSavingOv] = useState(false);
+  const [removingOv, setRemovingOv] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -105,10 +107,12 @@ export function UsagePage() {
   const params = Object.keys(pricing);
 
   async function saveOverride() {
+    if (savingOv) return;
     if (!ovModel.trim()) {
-      setError(tr("请输入模型名称"));
+      toast(tr("请输入模型名称"), true);
       return;
     }
+    setSavingOv(true);
     try {
       await api("/api/pricing/" + encodeURIComponent(ovModel.trim()), {
         method: "PUT",
@@ -120,13 +124,17 @@ export function UsagePage() {
       setOvModel("");
       setOvPrompt("");
       setOvCompletion("");
+      toast(tr("已保存"));
       setTick((t) => t + 1);
     } catch (err) {
-      setError(tr("保存单价失败：{error}", { error: errMsg(err) }));
+      toast(tr("保存单价失败：{error}", { error: errMsg(err) }), true);
+    } finally {
+      setSavingOv(false);
     }
   }
 
   async function removeOverride(model: string) {
+    if (removingOv) return;
     if (
       !(await confirmDialog({
         title: tr("删除单价覆盖"),
@@ -136,11 +144,15 @@ export function UsagePage() {
       }))
     )
       return;
+    setRemovingOv(model);
     try {
       await api("/api/pricing/" + encodeURIComponent(model), { method: "DELETE" });
+      toast(tr("已删除"));
       setTick((t) => t + 1);
     } catch (err) {
-      setError(tr("删除单价失败：{error}", { error: errMsg(err) }));
+      toast(tr("删除单价失败：{error}", { error: errMsg(err) }), true);
+    } finally {
+      setRemovingOv("");
     }
   }
 
@@ -384,8 +396,13 @@ export function UsagePage() {
                         <td>${Number(o.prompt_per_million || 0).toFixed(2)}</td>
                         <td>${Number(o.completion_per_million || 0).toFixed(2)}</td>
                         <td>
-                          <button type="button" className="btn danger sm" onClick={() => void removeOverride(o.model)}>
-                            {tr("删除")}</button>
+                          <button
+                            type="button"
+                            className="btn danger sm"
+                            disabled={removingOv === o.model}
+                            onClick={() => void removeOverride(o.model)}
+                          >
+                            {removingOv === o.model ? tr("处理中…") : tr("删除")}</button>
                         </td>
                       </tr>
                     ))}
@@ -408,8 +425,8 @@ export function UsagePage() {
                 <label>{tr("输出单价 / 百万（USD）")}</label>
                 <input value={ovCompletion} onChange={(e) => setOvCompletion(e.target.value)} placeholder="0.60" />
               </div>
-              <button type="button" className="btn" onClick={() => void saveOverride()}>
-                {tr("保存覆盖")}</button>
+              <button type="button" className="btn" disabled={savingOv} onClick={() => void saveOverride()}>
+                {savingOv ? tr("保存中…") : tr("保存覆盖")}</button>
             </div>
           </>
         ) : null}

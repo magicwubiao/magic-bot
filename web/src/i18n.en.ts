@@ -630,6 +630,7 @@ export const EN: Record<string, TranslationEntry> = {
   "请填写提醒内容和时间": "Enter the reminder text and time",
   "请填写文档内容": "Enter document content",
   "请填写知识库名称": "Enter a knowledge base name",
+  "请填写技能名称": "Enter a skill name",
   "请求": "Requests",
   "请求 ID": "Request ID",
   "请求参数有误，请检查后重试": "Invalid request parameters — check and try again",

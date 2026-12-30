@@ -27,6 +27,8 @@ export function KeysPage() {
   const [rpm, setRpm] = useState("0");
   const [monthly, setMonthly] = useState("0");
   const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [revoking, setRevoking] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -44,6 +46,8 @@ export function KeysPage() {
   }, [load]);
 
   async function create() {
+    if (creating) return;
+    setCreating(true);
     try {
       const data = await api<APIKey>("/api/keys", {
         method: "POST",
@@ -61,10 +65,13 @@ export function KeysPage() {
       await load();
     } catch (e) {
       toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setCreating(false);
     }
   }
 
   async function revoke(k: APIKey) {
+    if (revoking) return;
     if (
       !(await confirmDialog({
         title: tr("撤销 API Key"),
@@ -74,12 +81,15 @@ export function KeysPage() {
       }))
     )
       return;
+    setRevoking(String(k.id));
     try {
       await api("/api/keys/" + k.id, { method: "DELETE" });
       toast(tr("已撤销"));
       await load();
     } catch (e) {
       toast(tr("撤销失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setRevoking("");
     }
   }
 
@@ -134,8 +144,8 @@ export function KeysPage() {
             <label>{tr("月度 Token 上限")}</label>
             <input type="number" min={0} value={monthly} onChange={(e) => setMonthly(e.target.value)} />
           </div>
-          <button type="button" className="btn" disabled={!canCreate} onClick={() => void create()}>
-            {tr("生成 Key")}</button>
+          <button type="button" className="btn" disabled={!canCreate || creating} onClick={() => void create()}>
+            {creating ? tr("创建中…") : tr("生成 Key")}</button>
         </div>
       </div>
 
@@ -196,9 +206,10 @@ export function KeysPage() {
                           <button
                             type="button"
                             className="btn danger sm"
+                            disabled={revoking === String(k.id)}
                             onClick={() => void revoke(k)}
                           >
-                            {tr("撤销")}</button>
+                            {revoking === String(k.id) ? tr("处理中…") : tr("撤销")}</button>
                         ) : null}
                       </td>
                     </tr>

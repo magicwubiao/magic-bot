@@ -95,6 +95,7 @@ export function ChatPage() {
   );
   const [images, setImages] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [sessionLoading, setSessionLoading] = useState(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
@@ -229,6 +230,8 @@ export function ChatPage() {
   }, []);
 
   async function loadSession(rawId: string, shortId: string) {
+    if (sessionLoading) return;
+    setSessionLoading(true);
     try {
       const detail = await api<{ messages?: Array<{ role: string; content: string }> }>(
         "/api/sessions/" + encodeURIComponent(rawId) + "?bot=" + encodeURIComponent(bot),
@@ -244,6 +247,8 @@ export function ChatPage() {
       );
     } catch (e) {
       toast(tr("加载会话失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setSessionLoading(false);
     }
   }
 
@@ -557,7 +562,7 @@ export function ChatPage() {
             className="ghost-select"
             value=""
             title={tr("加载历史会话")}
-            disabled={busy}
+            disabled={busy || sessionLoading}
             onChange={(e) => {
               const id = e.target.value;
               if (!id) return;
@@ -565,7 +570,7 @@ export function ChatPage() {
               if (entry) void loadSession(entry.raw, entry.id);
             }}
           >
-            <option value="">{tr("历史会话…")}</option>
+            <option value="">{sessionLoading ? tr("加载中…") : tr("历史会话…")}</option>
             {sessions.map((s) => (
               <option key={s.raw} value={s.id}>
                 {tr("{id}（{n} 条）", { id: s.id, n: s.messages })}
@@ -580,6 +585,7 @@ export function ChatPage() {
             aria-label={tr("会话 ID")}
             value={session}
             maxLength={64}
+            disabled={busy || sessionLoading}
             onChange={(e) => setSession(e.target.value)}
             onBlur={(e) => {
               const v = e.target.value.trim() || "default";
