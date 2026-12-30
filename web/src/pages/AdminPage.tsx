@@ -48,17 +48,21 @@ export function AdminPage() {
   const [quota, setQuota] = useState("0");
   const [creating, setCreating] = useState(false);
   const [busyUser, setBusyUser] = useState<number | null>(null);
+  const [openRegistration, setOpenRegistration] = useState(false);
+  const [savingSetting, setSavingSetting] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [u, a, s] = await Promise.all([
+      const [u, a, s, st] = await Promise.all([
         api<{ users?: UserRow[] }>("/api/admin/users"),
         api<{ entries?: AuditEntry[] }>("/api/admin/audit?limit=100"),
         api<Stats>("/api/stats").catch(() => null),
+        api<{ allow_registration?: boolean }>("/api/admin/settings").catch(() => null),
       ]);
       setUsers((u && u.users) || []);
       setAudit((a && a.entries) || []);
       setStats(s);
+      if (st) setOpenRegistration(!!st.allow_registration);
     } catch (e) {
       toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
     } finally {
@@ -112,6 +116,25 @@ export function AdminPage() {
     }
   }
 
+  async function toggleRegistration() {
+    if (savingSetting) return;
+    setSavingSetting(true);
+    try {
+      const next = !openRegistration;
+      const res = await api<{ allow_registration?: boolean }>("/api/admin/settings", {
+        method: "PATCH",
+        body: { allow_registration: next },
+      });
+      setOpenRegistration(!!(res && res.allow_registration));
+      toast(next ? tr("已开启普通用户自助注册") : tr("已关闭普通用户自助注册"));
+      await load();
+    } catch (e) {
+      toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setSavingSetting(false);
+    }
+  }
+
   if (loading) return <div className="loading">{tr("加载中…")}</div>;
 
   return (
@@ -120,6 +143,20 @@ export function AdminPage() {
         <div className="panel-head">
           <h2>{tr("用户管理")}</h2>
           <span className="muted">{tr("{n} 个账户", { n: fmtNum(users.length) })}</span>
+        </div>
+        <div className="inline-form" style={{ alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+          <div>
+            <strong>{tr("普通用户自助注册")}</strong>{" "}
+            <span className={"badge" + (openRegistration ? " ok" : "")}>
+              {openRegistration ? tr("已开启") : tr("已关闭")}
+            </span>
+            <div className="muted" style={{ marginTop: 4 }}>
+              {tr("开启后，任何人都可在登录页注册普通用户账户；关闭时仅管理员可创建账户。")}
+            </div>
+          </div>
+          <button type="button" className="btn sm" disabled={savingSetting} onClick={() => void toggleRegistration()}>
+            {savingSetting ? tr("保存中…") : openRegistration ? tr("关闭自助注册") : tr("开启自助注册")}
+          </button>
         </div>
         <div className="inline-form">
           <div className="field">

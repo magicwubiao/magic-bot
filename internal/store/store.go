@@ -32,7 +32,7 @@ type DB struct {
 	now  func() time.Time
 }
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 var migrationsV1 = []string{
 	`CREATE TABLE users (
@@ -373,7 +373,10 @@ func (d *DB) migrate(ctx context.Context) error {
 	if err := apply(4, migrationsV4); err != nil {
 		return err
 	}
-	return apply(5, migrationsV5)
+	if err := apply(5, migrationsV5); err != nil {
+		return err
+	}
+	return apply(6, migrationsV6)
 }
 
 // Close closes the database.

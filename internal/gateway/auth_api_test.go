@@ -317,6 +317,62 @@ func TestAuthOpenRegistrationAndValidation(t *testing.T) {
 	}
 }
 
+func TestAdminRegistrationSettingToggle(t *testing.T) {
+	p := newTestPlatform(t, nil)
+	adminCookie := registerFirstAdmin(t, p)
+
+	me := struct {
+		OpenRegistration bool `json:"open_registration"`
+	}{}
+	decodeJSONBody(t, doRequest(t, p.srv, http.MethodGet, "/api/auth/me", "", nil), &me)
+	if me.OpenRegistration {
+		t.Fatal("registration should be closed by default")
+	}
+	if rec := doRequest(t, p.srv, http.MethodPost, "/api/auth/register", `{"email":"bob@example.com","password":"password123"}`, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("closed register = %d, want 403", rec.Code)
+	}
+
+	// Only administrators may change the setting.
+	if rec := doRequest(t, p.srv, http.MethodPatch, "/api/admin/settings", `{"allow_registration":true}`, nil); rec.Code == http.StatusOK {
+		t.Fatal("anonymous settings update should be rejected")
+	}
+	if rec := doRequest(t, p.srv, http.MethodPatch, "/api/admin/settings", `{}`, cookieHeader(adminCookie)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty settings update = %d, want 400", rec.Code)
+	}
+
+	rec := doRequest(t, p.srv, http.MethodPatch, "/api/admin/settings", `{"allow_registration":true}`, cookieHeader(adminCookie))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("enable registration = %d %s", rec.Code, rec.Body.String())
+	}
+	var setting struct {
+		AllowRegistration bool `json:"allow_registration"`
+	}
+	decodeJSONBody(t, rec, &setting)
+	if !setting.AllowRegistration {
+		t.Fatal("enable response should report true")
+	}
+	decodeJSONBody(t, doRequest(t, p.srv, http.MethodGet, "/api/auth/me", "", nil), &me)
+	if !me.OpenRegistration {
+		t.Fatal("/api/auth/me should report open registration")
+	}
+
+	userReg := doRequest(t, p.srv, http.MethodPost, "/api/auth/register",
+		`{"email":"bob@example.com","password":"password123"}`, nil)
+	if userReg.Code != http.StatusCreated {
+		t.Fatalf("normal user registration = %d %s", userReg.Code, userReg.Body.String())
+	}
+	userCookie := cookieHeader(sessionCookie(t, userReg))
+	if rec := doRequest(t, p.srv, http.MethodPatch, "/api/admin/settings", `{"allow_registration":false}`, userCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin settings update = %d, want 403", rec.Code)
+	}
+	if rec := doRequest(t, p.srv, http.MethodPatch, "/api/admin/settings", `{"allow_registration":false}`, cookieHeader(adminCookie)); rec.Code != http.StatusOK {
+		t.Fatalf("disable registration = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(t, p.srv, http.MethodPost, "/api/auth/register", `{"email":"carol@example.com","password":"password123"}`, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("register after disable = %d, want 403", rec.Code)
+	}
+}
+
 func TestAPIKeysQuotaUsageAndRevoke(t *testing.T) {
 	p := newTestPlatform(t, nil)
 	adminCookie := registerFirstAdmin(t, p)

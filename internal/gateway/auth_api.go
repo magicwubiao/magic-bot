@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -234,6 +235,24 @@ func (s *HTTPServer) loginLimiter() *ratelimit.Limiter {
 	return s.loginLim
 }
 
+// registrationOpen reports whether self-service registration is currently
+// enabled. An explicit administrator setting takes precedence over the
+// allow_registration config default so the console can toggle it at runtime.
+func (s *HTTPServer) registrationOpen(ctx context.Context) bool {
+	if s.db == nil {
+		return false
+	}
+	value, ok, err := s.db.GetSetting(ctx, "allow_registration")
+	if err != nil {
+		s.log.Warn("read registration setting failed", "err", err)
+		return s.opts.AllowRegistration
+	}
+	if ok {
+		return value == "1"
+	}
+	return s.opts.AllowRegistration
+}
+
 func (s *HTTPServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -270,7 +289,7 @@ func (s *HTTPServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	role := "user"
 	if count == 0 {
 		role = "admin"
-	} else if !s.opts.AllowRegistration {
+	} else if !s.registrationOpen(r.Context()) {
 		writeError(w, http.StatusForbidden, "registration is closed; ask an administrator for an account")
 		return
 	}
@@ -409,7 +428,7 @@ func (s *HTTPServer) handleMe(w http.ResponseWriter, r *http.Request) {
 	p := principalFrom(r)
 	resp := map[string]any{
 		"authenticated":     p != nil && p.Source != "anonymous",
-		"open_registration": s.opts.AllowRegistration,
+		"open_registration": s.registrationOpen(r.Context()),
 		"version":           s.opts.Version,
 		"user":              nil,
 	}
@@ -538,7 +557,39 @@ func (s *HTTPServer) handleKeyByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// --- Admin: users and audit ------------------------------------------------
+// --- Admin: settings, users and audit -------------------------------------
+
+func (s *HTTPServer) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
+	if s.db == nil {
+		writeError(w, http.StatusNotImplemented, "accounts are not enabled")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"allow_registration": s.registrationOpen(r.Context())})
+	case http.MethodPatch:
+		var req struct {
+			AllowRegistration *bool `json:"allow_registration"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AllowRegistration == nil {
+			writeError(w, http.StatusBadRequest, "allow_registration boolean is required")
+			return
+		}
+		value := "0"
+		if *req.AllowRegistration {
+			value = "1"
+		}
+		if err := s.db.SetSetting(r.Context(), "allow_registration", value); err != nil {
+			s.log.Error("save registration setting failed", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		s.audit(r, principalFrom(r), "admin.settings.update", "setting:allow_registration", "allow_registration="+value)
+		writeJSON(w, http.StatusOK, map[string]any{"allow_registration": *req.AllowRegistration})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
 
 func (s *HTTPServer) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	if s.db == nil {

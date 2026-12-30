@@ -6,23 +6,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 )
 
 func TestStartSSELegacyTransport(t *testing.T) {
-	var mu sync.Mutex
-	var sseWriter http.ResponseWriter
+	// All writes to the SSE response happen in the /sse handler goroutine;
+	// async responders only enqueue payloads on this channel.
+	sendCh := make(chan string, 32)
 	send := func(payload string) {
-		mu.Lock()
-		defer mu.Unlock()
-		if sseWriter == nil {
-			return
-		}
-		_, _ = fmt.Fprintf(sseWriter, "event: message\ndata: %s\n\n", payload)
-		if f, ok := sseWriter.(http.Flusher); ok {
-			f.Flush()
+		select {
+		case sendCh <- payload:
+		default:
 		}
 	}
 
@@ -35,12 +30,19 @@ func TestStartSSELegacyTransport(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
-		mu.Lock()
-		sseWriter = w
-		mu.Unlock()
 		fmt.Fprint(w, "event: endpoint\ndata: /messages?session=test\n\n")
 		f.Flush()
-		<-r.Context().Done()
+		for {
+			select {
+			case payload := <-sendCh:
+				if _, err := fmt.Fprintf(w, "event: message\ndata: %s\n\n", payload); err != nil {
+					return
+				}
+				f.Flush()
+			case <-r.Context().Done():
+				return
+			}
+		}
 	})
 	mux.HandleFunc("/messages", func(w http.ResponseWriter, r *http.Request) {
 		var req rpcMessage

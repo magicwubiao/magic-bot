@@ -205,6 +205,7 @@ func NewHTTPServer(handler Handler, opts HTTPServerOptions) *HTTPServer {
 	mux.HandleFunc("/api/admin/users", s.admin(s.handleAdminUsers))
 	mux.HandleFunc("/api/admin/users/", s.admin(s.handleAdminUserByID))
 	mux.HandleFunc("/api/admin/audit", s.admin(s.handleAdminAudit))
+	mux.HandleFunc("/api/admin/settings", s.admin(s.handleAdminSettings))
 	mux.HandleFunc("/api/usage/summary", s.auth(s.handleUsageSummary))
 	mux.HandleFunc("/api/usage/events", s.auth(s.handleUsageEvents))
 	mux.HandleFunc("/api/pricing", s.auth(s.handlePricing))
@@ -499,7 +500,7 @@ func routeLabel(path string) string {
 	case "/", "/healthz", "/readyz", "/metrics", "/api/bots", "/api/sessions",
 		"/api/chat", "/api/chat/stream", "/api/reset", "/api/stats", "/api/usage",
 		"/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/me",
-		"/api/keys", "/api/admin/users", "/api/admin/audit", "/api/usage/summary",
+		"/api/keys", "/api/admin/users", "/api/admin/audit", "/api/admin/settings", "/api/usage/summary",
 		"/api/usage/events", "/api/pricing", "/api/kb", "/v1/models", "/v1/chat/completions":
 		return path
 	}

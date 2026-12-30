@@ -765,4 +765,13 @@ export const EN: Record<string, TranslationEntry> = {
   "（空回复）": "(empty reply)",
   "（默认）": "(default)",
   "页面": "Page",
+  "普通用户自助注册": "Self-service registration",
+  "开启后，任何人都可在登录页注册普通用户账户；关闭时仅管理员可创建账户。":
+    "When enabled, anyone can sign up for a regular user account on the login page; when disabled, only administrators can create accounts.",
+  "已开启": "Enabled",
+  "已关闭": "Disabled",
+  "开启自助注册": "Enable registration",
+  "关闭自助注册": "Disable registration",
+  "已开启普通用户自助注册": "Self-service registration enabled",
+  "已关闭普通用户自助注册": "Self-service registration disabled",
 };

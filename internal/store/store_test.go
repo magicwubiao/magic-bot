@@ -217,6 +217,26 @@ func TestKnowledgeBaseCRUDAndChunks(t *testing.T) {
 	}
 }
 
+func TestAppSettings(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	if _, ok, err := db.GetSetting(ctx, "allow_registration"); err != nil || ok {
+		t.Fatalf("missing setting = (%v, %v)", ok, err)
+	}
+	if err := db.SetSetting(ctx, "allow_registration", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, err := db.GetSetting(ctx, "allow_registration"); err != nil || !ok || v != "1" {
+		t.Fatalf("setting = (%q, %v, %v)", v, ok, err)
+	}
+	if err := db.SetSetting(ctx, "allow_registration", "0"); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, err := db.GetSetting(ctx, "allow_registration"); err != nil || !ok || v != "0" {
+		t.Fatalf("updated setting = (%q, %v, %v)", v, ok, err)
+	}
+}
+
 func TestAuditLogs(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()

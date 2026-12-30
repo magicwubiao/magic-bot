@@ -10,7 +10,7 @@ magic-bot 设计为在反向代理后运行的单实例服务，请至少满足�
 
 1. **TLS 终止与可信代理**：服务本身只讲 HTTP。公网必须由 Nginx / Caddy / 云负载均衡终止 TLS 并转发到 `127.0.0.1:8765`（并透传 `X-Forwarded-Proto: https`，用于 Cookie `Secure` 属性），不要直接暴露明文端口。服务信任 `X-Forwarded-For`（首个合法地址）/`X-Real-IP` 作为客户端 IP（用于登录限流等），**反向代理必须覆盖写入这两个头并丢弃客户端自带值**，否则攻击者可伪造 IP 绕过基于 IP 的限流。
 2. **关闭首次匿名引导**：首次启动且未配置账户时存在引导窗口。上线前请先完成管理员注册，或预先配置 `gateway.http.api_key` 并保持 `allow_registration=false`。
-3. **账号与密码**：首个注册账户成为管理员；`allow_registration` 默认关闭。请使用强密码（最少 8 位，建议 12 位以上），控制台/管理 API 仅通过 HTTPS 暴露。建议配置 `gateway.email.smtp_host` 启用邮箱验证与找回密码，并为管理员开启 TOTP 两步验证；未配置 SMTP 时注册直接登录、找回密码/邮箱验证接口返回 501。
+3. **账号与密码**：首个注册账户成为管理员；`allow_registration` 默认关闭，管理员可在控制台「用户管理」按需开启/关闭普通用户自助注册（通过 `PATCH /api/admin/settings` 持久化，优先级高于配置文件）。开启后请配合强密码策略、邮箱验证与用量配额；请使用强密码（最少 8 位，建议 12 位以上），控制台/管理 API 仅通过 HTTPS 暴露。建议配置 `gateway.email.smtp_host` 启用邮箱验证与找回密码，并为管理员开启 TOTP 两步验证；未配置 SMTP 时注册直接登录、找回密码/邮箱验证接口返回 501。
 4. **API Key**：个人 Key 以 `mb_` 开头，明文只在创建时返回一次，数据库仅存 SHA-256 哈希。请将 Key 存放在密钥管理/环境变量中，按需设置 `rpm_limit` 与 `monthly_token_limit`，泄漏后立即撤销。
 5. **监听地址**：`gateway.http.listen` 与 `gateway.webhook_listen` 保持回环或内网地址，仅通过反代暴露必要的回调路径（`/webhook/feishu`、`/webhook/dingtalk`、`/webhook/slack`）。
 6. **平台验签**：钉钉配置 `secret`；飞书配置 `verification_token`（建议同时配置 `encrypt_key`）；Slack 配置 `signing_secret`。缺少验签配置会在启动时告警。

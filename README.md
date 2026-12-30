@@ -147,7 +147,7 @@ curl -s http://127.0.0.1:8765/v1/chat/completions -H 'Authorization: Bearer mb_.
 | 字段 | 关键项 |
 |---|---|
 | `telegram` | `enabled`、`token`、`allow_groups`、`allowed_users`、`stream`（true）、`bot` |
-| `http` | `enabled`、`listen`（`127.0.0.1:8765`）、`api_key`、`enable_ui`、`bot`、`rate_limit_per_minute`（120）、`rate_limit_burst`（30）、`max_body_bytes`（8 MiB）、`cors_origins`、`allow_registration`（false）、`session_ttl_hours`（168，上限 2160）、`public_url` |
+| `http` | `enabled`、`listen`（`127.0.0.1:8765`）、`api_key`、`enable_ui`、`bot`、`rate_limit_per_minute`（120）、`rate_limit_burst`（30）、`max_body_bytes`（8 MiB）、`cors_origins`、`allow_registration`（false，管理员可在控制台「用户管理」动态开启/关闭普通用户自助注册，设置持久化到数据库并覆盖该默认值）、`session_ttl_hours`（168，上限 2160）、`public_url` |
 | `feishu` | `enabled`、`app_id`、`app_secret`、`verification_token`、`encrypt_key`、`allowed_users`、`stream`（false）、`bot` |
 | `dingtalk` | `enabled`、`secret`、`bot` |
 | `slack` | `enabled`、`bot_token`、`signing_secret`、`allowed_users`、`stream`（true）、`bot` |

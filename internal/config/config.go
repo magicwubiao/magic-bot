@@ -438,7 +438,8 @@ type HTTPConfig struct {
 	// Empty disables CORS headers (same-origin only).
 	CORSOrigins []string `json:"cors_origins,omitempty"`
 	// AllowRegistration lets anyone create an account after the first admin
-	// has been registered. Default false (admin creates users).
+	// has been registered. Default false (admin creates users); an explicit
+	// administrator setting in the console overrides this default at runtime.
 	AllowRegistration bool `json:"allow_registration,omitempty"`
 	// SessionTTLHours is the browser login validity. Defaults to 168 (7 days).
 	SessionTTLHours int `json:"session_ttl_hours,omitempty"`

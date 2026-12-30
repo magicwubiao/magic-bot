@@ -82,18 +82,7 @@ func wrapSandboxCommand(mode, root, dir, cmdline string) (name string, args []st
 		if err != nil {
 			return "", nil, ""
 		}
-		args = []string{
-			"--die-with-parent", "--new-session",
-			"--ro-bind", "/", "/",
-			"--bind", root, root,
-			"--dev", "/dev",
-			"--proc", "/proc",
-			"--tmpfs", "/tmp",
-			"--chdir", dir,
-			"--setenv", "HOME", root,
-			"--", "/bin/sh", "-c", cmdline,
-		}
-		return bin, args, "bwrap"
+		return bin, bwrapArgs(root, dir, cmdline), "bwrap"
 	case "firejail":
 		bin, err := exec.LookPath("firejail")
 		if err != nil {
@@ -107,6 +96,24 @@ func wrapSandboxCommand(mode, root, dir, cmdline string) (name string, args []st
 		return bin, args, "firejail"
 	}
 	return "", nil, ""
+}
+
+// bwrapArgs builds bubblewrap arguments. Mounts are applied in order: an
+// isolated /tmp is mounted first, then the workspace root is bind-mounted at
+// its original path so workspaces under /tmp (e.g. t.TempDir() or systemd
+// PrivateTmp) remain visible before --chdir.
+func bwrapArgs(root, dir, cmdline string) []string {
+	return []string{
+		"--die-with-parent", "--new-session",
+		"--ro-bind", "/", "/",
+		"--tmpfs", "/tmp",
+		"--bind", root, root,
+		"--dev", "/dev",
+		"--proc", "/proc",
+		"--chdir", dir,
+		"--setenv", "HOME", root,
+		"--", "/bin/sh", "-c", cmdline,
+	}
 }
 
 // SandboxKind reports which OS sandbox would be used for this workspace.

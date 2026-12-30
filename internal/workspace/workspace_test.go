@@ -188,3 +188,26 @@ func TestBrowserToolBlocksPrivateHosts(t *testing.T) {
 		t.Fatalf("browser_open with allow_private_hosts = (%q, %v)", out, err)
 	}
 }
+
+func TestBwrapArgsMountsWorkspaceAfterTmpfs(t *testing.T) {
+	root := filepath.Join(os.TempDir(), "TestShellTool", "001")
+	dir := filepath.Join(root, "sub")
+	args := bwrapArgs(root, dir, "echo hi")
+	idx := func(pair ...string) int {
+		for i := 0; i+len(pair) <= len(args); i++ {
+			if strings.Join(args[i:i+len(pair)], "\x00") == strings.Join(pair, "\x00") {
+				return i
+			}
+		}
+		return -1
+	}
+	tmpfs := idx("--tmpfs", "/tmp")
+	bind := idx("--bind", root, root)
+	chdir := idx("--chdir", dir)
+	if tmpfs < 0 || bind < 0 || chdir < 0 {
+		t.Fatalf("missing mount/chdir args in %v", args)
+	}
+	if !(tmpfs < bind && bind < chdir) {
+		t.Fatalf("bwrap must mount tmpfs before bind and chdir: %v", args)
+	}
+}
