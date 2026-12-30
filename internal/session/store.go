@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -155,6 +156,15 @@ func (s *Store) Save(conv *Conversation) error {
 	return nil
 }
 
+type sqlMessageKey struct {
+	role    string
+	content string
+}
+
+// saveSQL persists conv incrementally: it finds the overlap between the stored
+// tail and the new message prefix (so normal append-only turns insert just the
+// new tail and head-trimming deletes only the dropped prefix) and rewrites only
+// the changed portion.
 func (s *Store) saveSQL(conv *Conversation) error {
 	bot, convID := splitKey(conv.ID)
 	updated := conv.UpdatedAt
@@ -172,10 +182,48 @@ func (s *Store) saveSQL(conv *Conversation) error {
 		conv.ID, bot, convID, formatSQLTime(updated)); err != nil {
 		return fmt.Errorf("session: upsert %q: %w", conv.ID, err)
 	}
-	if _, err := tx.Exec(`DELETE FROM chat_messages WHERE session_id = ?`, conv.ID); err != nil {
-		return fmt.Errorf("session: clear messages %q: %w", conv.ID, err)
+
+	rows, err := tx.Query(`SELECT id, role, content FROM chat_messages WHERE session_id = ? ORDER BY id`, conv.ID)
+	if err != nil {
+		return fmt.Errorf("session: load messages %q: %w", conv.ID, err)
 	}
-	for _, m := range conv.Messages {
+	var oldIDs []int64
+	var oldKeys []sqlMessageKey
+	for rows.Next() {
+		var id int64
+		var k sqlMessageKey
+		if err := rows.Scan(&id, &k.role, &k.content); err != nil {
+			rows.Close()
+			return fmt.Errorf("session: scan messages %q: %w", conv.ID, err)
+		}
+		oldIDs = append(oldIDs, id)
+		oldKeys = append(oldKeys, k)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("session: messages %q: %w", conv.ID, err)
+	}
+	rows.Close()
+
+	newKeys := make([]sqlMessageKey, len(conv.Messages))
+	for i, m := range conv.Messages {
+		newKeys[i] = sqlMessageKey{role: m.Role, content: m.Content}
+	}
+	k := messageOverlap(oldKeys, newKeys)
+	keep := len(oldKeys) - k
+	if keep > 0 {
+		// Delete the oldest rows that are no longer part of the conversation.
+		if k == 0 {
+			if _, err := tx.Exec(`DELETE FROM chat_messages WHERE session_id = ?`, conv.ID); err != nil {
+				return fmt.Errorf("session: clear messages %q: %w", conv.ID, err)
+			}
+		} else {
+			if _, err := tx.Exec(`DELETE FROM chat_messages WHERE session_id = ? AND id < ?`, conv.ID, oldIDs[keep]); err != nil {
+				return fmt.Errorf("session: trim messages %q: %w", conv.ID, err)
+			}
+		}
+	}
+	for _, m := range conv.Messages[k:] {
 		t := m.Time
 		if t.IsZero() {
 			t = updated
@@ -190,6 +238,29 @@ func (s *Store) saveSQL(conv *Conversation) error {
 		return fmt.Errorf("session: commit %q: %w", conv.ID, err)
 	}
 	return nil
+}
+
+// messageOverlap returns the length k of the longest suffix of old that equals
+// the first k elements of next.
+func messageOverlap(old, next []sqlMessageKey) int {
+	maxK := len(old)
+	if len(next) < maxK {
+		maxK = len(next)
+	}
+	for k := maxK; k > 0; k-- {
+		match := true
+		base := len(old) - k
+		for i := 0; i < k; i++ {
+			if old[base+i] != next[i] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return k
+		}
+	}
+	return 0
 }
 
 // List loads all stored conversations whose id starts with prefix.
@@ -225,33 +296,110 @@ func (s *Store) List(prefix string) ([]*Conversation, error) {
 }
 
 func (s *Store) listSQL(prefix string) ([]*Conversation, error) {
-	rows, err := s.db.Query(`SELECT id FROM chat_sessions WHERE substr(id, 1, length(?)) = ? ORDER BY updated_at DESC`, prefix, prefix)
+	rows, err := s.db.Query(
+		`SELECT s.id, s.updated_at, COALESCE(m.role, ''), COALESCE(m.content, ''), COALESCE(m.created_at, '')
+		 FROM chat_sessions s LEFT JOIN chat_messages m ON m.session_id = s.id
+		 WHERE substr(s.id, 1, length(?)) = ?
+		 ORDER BY s.updated_at DESC, s.id, m.id`, prefix, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("session: list: %w", err)
 	}
-	var ids []string
+	defer rows.Close()
+	var out []*Conversation
+	byID := map[string]*Conversation{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+		var id, updated, role, content, created string
+		if err := rows.Scan(&id, &updated, &role, &content, &created); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		conv := byID[id]
+		if conv == nil {
+			conv = &Conversation{ID: id, UpdatedAt: parseSQLTime(updated)}
+			byID[id] = conv
+			out = append(out, conv)
+		}
+		if role != "" || content != "" || created != "" {
+			conv.Messages = append(conv.Messages, Message{Role: role, Content: content, Time: parseSQLTime(created)})
+		}
+	}
+	return out, rows.Err()
+}
+
+// Summary is the lightweight metadata of one stored conversation.
+type Summary struct {
+	ID        string
+	UpdatedAt time.Time
+	Messages  int
+}
+
+// ListSummaries returns conversation metadata whose id starts with prefix,
+// ordered by most recently updated first. limit <= 0 returns all rows after
+// offset. The second return value is the total number of matching sessions
+// (ignoring limit/offset).
+func (s *Store) ListSummaries(prefix string, limit, offset int) ([]Summary, int, error) {
+	if s.db == nil {
+		convs, err := s.List(prefix)
+		if err != nil {
+			return nil, 0, err
+		}
+		sort.SliceStable(convs, func(i, j int) bool { return convs[i].UpdatedAt.After(convs[j].UpdatedAt) })
+		total := len(convs)
+		if offset < 0 {
+			offset = 0
+		}
+		if offset > total {
+			offset = total
+		}
+		end := total
+		if limit > 0 && offset+limit < end {
+			end = offset + limit
+		}
+		out := make([]Summary, 0, end-offset)
+		for _, c := range convs[offset:end] {
+			out = append(out, Summary{ID: c.ID, UpdatedAt: c.UpdatedAt, Messages: len(c.Messages)})
+		}
+		return out, total, nil
+	}
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM chat_sessions WHERE substr(id, 1, length(?)) = ?`, prefix, prefix).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("session: count: %w", err)
+	}
+	if limit <= 0 {
+		rows, err := s.db.Query(
+			`SELECT s.id, s.updated_at, (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id)
+			 FROM chat_sessions s WHERE substr(s.id, 1, length(?)) = ?
+			 ORDER BY s.updated_at DESC, s.id LIMIT -1 OFFSET ?`, prefix, prefix, offset)
+		if err != nil {
+			return nil, 0, fmt.Errorf("session: list summaries: %w", err)
+		}
+		return scanSummaries(rows, total)
+	}
+	rows, err := s.db.Query(
+		`SELECT s.id, s.updated_at, (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id)
+		 FROM chat_sessions s WHERE substr(s.id, 1, length(?)) = ?
+		 ORDER BY s.updated_at DESC, s.id LIMIT ? OFFSET ?`, prefix, prefix, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("session: list summaries: %w", err)
+	}
+	return scanSummaries(rows, total)
+}
+
+func scanSummaries(rows *sql.Rows, total int) ([]Summary, int, error) {
+	defer rows.Close()
+	out := []Summary{}
+	for rows.Next() {
+		var sm Summary
+		var updated string
+		if err := rows.Scan(&sm.ID, &updated, &sm.Messages); err != nil {
+			return nil, 0, err
+		}
+		sm.UpdatedAt = parseSQLTime(updated)
+		out = append(out, sm)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
+		return nil, 0, err
 	}
-	rows.Close()
-	out := make([]*Conversation, 0, len(ids))
-	for _, id := range ids {
-		conv, err := s.loadSQL(id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, conv)
-	}
-	return out, nil
+	return out, total, nil
 }
 
 // Reset deletes the stored history for id. Deleting a missing conversation is

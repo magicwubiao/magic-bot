@@ -34,6 +34,7 @@ type Manager struct {
 	providers   map[string]ProviderInfo
 	defaultBot  string
 	provisioner BotProvisionerFunc
+	usageSink   UsageSink
 }
 
 // NewManager creates an empty manager with the given default bot name.
@@ -143,10 +144,24 @@ func (m *Manager) EmbeddingProvider() (llm.Embedder, string, bool) {
 	return nil, "", false
 }
 
+// SetUsageSink installs the usage recorder on every registered bot and on
+// bots added later (e.g. template-provisioned bots).
+func (m *Manager) SetUsageSink(fn UsageSink) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.usageSink = fn
+	for _, b := range m.bots {
+		b.SetUsageSink(fn)
+	}
+}
+
 // Add registers a bot under its name. Adding the same name twice replaces it.
 func (m *Manager) Add(b *Bot) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.usageSink != nil {
+		b.SetUsageSink(m.usageSink)
+	}
 	m.bots[b.Name()] = b
 }
 
@@ -254,25 +269,33 @@ func (m *Manager) ListBots() []gateway.BotInfo {
 
 // ListSessions implements gateway.SessionLister for one bot.
 func (m *Manager) ListSessions(botName string) ([]gateway.SessionSummary, error) {
+	out, _, err := m.ListSessionsPage(botName, "", 0, 0)
+	return out, err
+}
+
+// ListSessionsPage implements gateway.SessionPager: it returns one page of
+// session metadata for sessions whose id (after the bot prefix) starts with
+// prefix, without loading message bodies.
+func (m *Manager) ListSessionsPage(botName, prefix string, limit, offset int) ([]gateway.SessionSummary, int, error) {
 	b, err := m.resolve(botName)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	prefix := b.Name() + "|"
-	convs, err := b.sessions.List(prefix)
+	fullPrefix := b.Name() + "|" + prefix
+	summaries, total, err := b.sessions.ListSummaries(fullPrefix, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	out := make([]gateway.SessionSummary, 0, len(convs))
-	for _, c := range convs {
+	strip := b.Name() + "|"
+	out := make([]gateway.SessionSummary, 0, len(summaries))
+	for _, c := range summaries {
 		out = append(out, gateway.SessionSummary{
-			ID:        strings.TrimPrefix(c.ID, prefix),
+			ID:        strings.TrimPrefix(c.ID, strip),
 			UpdatedAt: c.UpdatedAt,
-			Messages:  len(c.Messages),
+			Messages:  c.Messages,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
-	return out, nil
+	return out, total, nil
 }
 
 // GetSession implements gateway.SessionReader.

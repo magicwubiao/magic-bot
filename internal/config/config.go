@@ -2,8 +2,10 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +25,7 @@ const (
 	defaultMaxConcurrent      = 16
 	defaultHTTPRateLimit      = 120
 	defaultHTTPBurst          = 30
-	defaultHTTPMaxBodyBytes   = 1 << 20
+	defaultHTTPMaxBodyBytes   = 8 << 20
 	defaultMaxConcurrentTurns = 32
 	defaultUserRateLimit      = 30
 	defaultUserBurst          = 10
@@ -129,7 +131,9 @@ type BotConfig struct {
 	// may call.
 	MCPServers []string `json:"mcp_servers,omitempty"`
 	// Workspace is the persistent working directory (default
-	// <data_dir>/workspaces/<bot>). Empty disables workspace/shell tools.
+	// <data_dir>/workspaces/<bot>; relative paths resolve against DataDir).
+	// Workspace tools are enabled by default; restrict the bot's tools list
+	// (e.g. ["none"]) to disable them.
 	Workspace string `json:"workspace,omitempty"`
 	// Skills lists skill names injected into this bot's system prompt.
 	Skills []string `json:"skills,omitempty"`
@@ -319,7 +323,8 @@ type HTTPConfig struct {
 	RateLimitPerMinute int `json:"rate_limit_per_minute,omitempty"`
 	// RateLimitBurst is the burst allowance for the rate limiter. Defaults to 30.
 	RateLimitBurst int `json:"rate_limit_burst,omitempty"`
-	// MaxBodyBytes bounds JSON request bodies. Defaults to 1 MiB.
+	// MaxBodyBytes bounds JSON request bodies. Defaults to 8 MiB (the same
+	// default the HTTP server applies) so inline chat images fit.
 	MaxBodyBytes int64 `json:"max_body_bytes,omitempty"`
 	// CORSOrigins enables CORS for the listed origins (e.g. ["https://app.example.com"]).
 	// Empty disables CORS headers (same-origin only).
@@ -388,10 +393,17 @@ func Load(path string) (*Config, error) {
 }
 
 // Parse decodes a JSON config document. baseDir is used to resolve relative paths.
+// Unknown fields are rejected so typos in keys fail fast instead of being
+// silently ignored.
 func Parse(data []byte, baseDir string) (*Config, error) {
 	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, fmt.Errorf("parse config: unexpected trailing data")
 	}
 	cfg.normalize(baseDir)
 	if err := cfg.validate(); err != nil {

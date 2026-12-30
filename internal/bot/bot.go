@@ -60,12 +60,33 @@ func MemoryPath(dataDir, name string, cfg config.BotConfig) string {
 	return filepath.Join(dataDir, "memories", name+".md")
 }
 
+// UsageRecord is one completed chat turn handed to the configured usage sink
+// (typically persisted into the usage_events ledger for billing and quotas).
+type UsageRecord struct {
+	Bot              string
+	Model            string
+	Platform         string
+	ConvID           string
+	RequestID        string
+	UserID           int64 // local account id (0 for external platform users)
+	APIKeyID         int64
+	PromptTokens     int64
+	CompletionTokens int64
+	TotalTokens      int64
+	ToolCalls        int
+	Outcome          string
+	Latency          time.Duration
+}
+
+// UsageSink receives one record per chat turn.
+type UsageSink func(ctx context.Context, rec UsageRecord)
+
 // Bot is a single conversational persona.
 type Bot struct {
 	name       string
 	model      string
 	system     string
-	memory     string // resolved memory file path
+	memoryBase string // base memory path resolved per turn/identity
 	maxHist    int
 	maxContext int // rune budget for history sent to the model (0 = unlimited)
 	maxInput   int // rune limit per user message (0 = unlimited)
@@ -76,6 +97,7 @@ type Bot struct {
 	sessions   *session.Store
 	tools      *tool.Registry
 	usage      *usageTracker
+	usageSink  UsageSink
 	log        *slog.Logger
 	banned     []string // lowercase substrings blocked in input and output
 
@@ -85,7 +107,15 @@ type Bot struct {
 	router      *Router
 	extraPrompt func() string
 
-	locks sync.Map // conversation id -> *sync.Mutex
+	lockMu sync.Mutex
+	locks  map[string]*convLock
+}
+
+// convLock is a reference-counted per-conversation mutex so the lock map does
+// not grow forever with every conversation id ever seen.
+type convLock struct {
+	mu   sync.Mutex
+	refs int
 }
 
 // New builds a bot. model is the already-resolved model id (bot override or
@@ -121,7 +151,7 @@ func New(name string, cfg config.BotConfig, model string, client llm.Client, ses
 		name:       name,
 		model:      model,
 		system:     cfg.SystemPrompt,
-		memory:     MemoryPath(dataDir, name, cfg),
+		memoryBase: MemoryPath(dataDir, name, cfg),
 		maxHist:    cfg.MaxHistory,
 		maxContext: maxContext,
 		maxInput:   maxInput,
@@ -159,6 +189,11 @@ func (b *Bot) SetRouter(r *Router) {
 // prompt on every turn (e.g. enabled skills).
 func (b *Bot) SetExtraPrompt(fn func() string) {
 	b.extraPrompt = fn
+}
+
+// SetUsageSink registers the billing/usage recorder called after every turn.
+func (b *Bot) SetUsageSink(fn UsageSink) {
+	b.usageSink = fn
 }
 
 // Tools returns the names of the tools this bot can call.
@@ -252,7 +287,7 @@ func (b *Bot) ReplyStreamImages(ctx context.Context, convID, text string, images
 	history := trimHistory(conv.Messages, b.maxHist, b.maxContext)
 
 	msgs := make([]llm.Message, 0, len(history)+4)
-	msgs = append(msgs, llm.Message{Role: "system", Content: b.systemPrompt()})
+	msgs = append(msgs, llm.Message{Role: "system", Content: b.systemPrompt(ctx)})
 	for _, m := range history {
 		msgs = append(msgs, llm.Message{Role: m.Role, Content: m.Content})
 	}
@@ -260,7 +295,9 @@ func (b *Bot) ReplyStreamImages(ctx context.Context, convID, text string, images
 
 	start := time.Now()
 	reply, stats, err := b.runAgent(ctx, msgs, onDelta, RouteInput{Text: text, HasImages: len(images) > 0, HasTools: b.tools != nil && len(b.tools.Defs()) > 0})
+	latency := time.Since(start)
 	b.usage.recordTurn(int64(stats.promptTokens), int64(stats.completionTokens), int64(stats.toolCalls), err != nil)
+	b.emitUsage(ctx, stats, latency, err)
 	if err != nil {
 		botTurns.Inc(b.name, "error")
 		if errs.KindOf(err) == "" {
@@ -328,7 +365,43 @@ func validateImages(images []string) error {
 type turnStats struct {
 	promptTokens     int
 	completionTokens int
+	totalTokens      int
 	toolCalls        int
+	model            string
+}
+
+// emitUsage forwards one turn to the configured usage sink with the caller
+// identity taken from the turn metadata in ctx.
+func (b *Bot) emitUsage(ctx context.Context, stats turnStats, latency time.Duration, turnErr error) {
+	if b.usageSink == nil {
+		return
+	}
+	turn, _ := tool.TurnFrom(ctx)
+	uid := turn.AccountUserID
+	if uid == 0 && (turn.Platform == "" || turn.Platform == "http") && turn.UserID != "" {
+		if id, err := strconv.ParseInt(turn.UserID, 10, 64); err == nil {
+			uid = id
+		}
+	}
+	model := stats.model
+	if model == "" {
+		model = b.model
+	}
+	outcome := "ok"
+	if turnErr != nil {
+		outcome = "error"
+	}
+	rec := UsageRecord{
+		Bot: b.name, Model: model, Platform: turn.Platform, ConvID: turn.ConvID,
+		RequestID: turn.RequestID, UserID: uid, APIKeyID: turn.APIKeyID,
+		PromptTokens: int64(stats.promptTokens), CompletionTokens: int64(stats.completionTokens),
+		TotalTokens: int64(stats.totalTokens),
+		ToolCalls:   stats.toolCalls, Outcome: outcome, Latency: latency,
+	}
+	if rec.TotalTokens == 0 {
+		rec.TotalTokens = rec.PromptTokens + rec.CompletionTokens
+	}
+	b.usageSink(ctx, rec)
 }
 
 // runAgent is the tool-calling loop. It returns the concatenation of all
@@ -385,8 +458,14 @@ func (b *Bot) runAgent(ctx context.Context, msgs []llm.Message, onDelta func(str
 			break
 		}
 		llmRequests.Inc(b.name, usedModel, "ok")
+		stats.model = usedModel
 		stats.promptTokens += resp.Usage.PromptTokens
 		stats.completionTokens += resp.Usage.CompletionTokens
+		if resp.Usage.TotalTokens > 0 {
+			stats.totalTokens += resp.Usage.TotalTokens
+		} else {
+			stats.totalTokens += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+		}
 		if resp.Usage.PromptTokens > 0 {
 			llmTokens.Add(float64(resp.Usage.PromptTokens), b.name, usedModel, "prompt")
 		}
@@ -433,16 +512,13 @@ func (b *Bot) executeTool(ctx context.Context, tc llm.ToolCall) string {
 	}
 	if b.approvals != nil && approval.MatchAny(b.askFirst, name) {
 		turn, _ := tool.TurnFrom(ctx)
-		var uid int64
-		if id, err := strconv.ParseInt(turn.UserID, 10, 64); err == nil {
-			uid = id
-		}
+		uid, requester := approvalIdentity(turn)
 		args := tc.Function.Arguments
 		if len(args) > 4000 {
 			args = args[:4000] + "..."
 		}
 		approved, reason := b.approvals.Ask(ctx, approval.Request{
-			UserID: uid, Bot: b.name, Platform: turn.Platform, ChannelID: turn.ChannelID,
+			UserID: uid, Requester: requester, Bot: b.name, Platform: turn.Platform, ChannelID: turn.ChannelID,
 			ConvID: turn.ConvID, Tool: name, Args: args,
 		})
 		if !approved {
@@ -460,11 +536,51 @@ func (b *Bot) Reset(_ context.Context, convID string) error {
 	return b.sessions.Reset(convID)
 }
 
+// approvalIdentity derives a stable, platform-prefixed requester identity and
+// an account user id (when the turn comes from a local account) from turn.
+func approvalIdentity(turn tool.Turn) (int64, string) {
+	if turn.AccountUserID > 0 {
+		return turn.AccountUserID, "user:" + strconv.FormatInt(turn.AccountUserID, 10)
+	}
+	if (turn.Platform == "" || turn.Platform == "http") && turn.UserID != "" {
+		if id, err := strconv.ParseInt(turn.UserID, 10, 64); err == nil && id > 0 {
+			return id, "user:" + strconv.FormatInt(id, 10)
+		}
+	}
+	switch {
+	case turn.Platform != "" && turn.UserID != "":
+		return 0, turn.Platform + ":" + turn.UserID
+	case turn.Platform != "" && turn.ChannelID != "":
+		return 0, turn.Platform + ":channel:" + turn.ChannelID
+	case turn.ConvID != "":
+		return 0, "conv:" + turn.ConvID
+	}
+	return 0, ""
+}
+
 func (b *Bot) lock(convID string) func() {
-	v, _ := b.locks.LoadOrStore(convID, &sync.Mutex{})
-	m := v.(*sync.Mutex)
-	m.Lock()
-	return m.Unlock
+	b.lockMu.Lock()
+	if b.locks == nil {
+		b.locks = make(map[string]*convLock)
+	}
+	l := b.locks[convID]
+	if l == nil {
+		l = &convLock{}
+		b.locks[convID] = l
+	}
+	l.refs++
+	b.lockMu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		b.lockMu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(b.locks, convID)
+		}
+		b.lockMu.Unlock()
+	}
 }
 
 // trimHistory applies the message-count and rune-budget limits, keeping the
@@ -493,9 +609,9 @@ func trimHistory(history []session.Message, maxCount, maxChars int) []session.Me
 }
 
 // systemPrompt assembles the persona, current time (optional) and, if present,
-// the long-term memory file. The memory file is re-read on every turn so
-// manual edits take effect without a restart.
-func (b *Bot) systemPrompt() string {
+// the long-term memory file scoped to the current caller identity. The memory
+// file is re-read on every turn so manual edits take effect without a restart.
+func (b *Bot) systemPrompt(ctx context.Context) string {
 	parts := make([]string, 0, 3)
 	persona := strings.TrimSpace(b.system)
 	if persona == "" {
@@ -508,8 +624,10 @@ func (b *Bot) systemPrompt() string {
 		parts = append(parts, "Current date and time: "+now.Format("2006-01-02 15:04 MST, Monday")+" ("+now.Location().String()+")")
 	}
 
-	if b.memory != "" {
-		if data, err := os.ReadFile(b.memory); err == nil {
+	if b.memoryBase != "" {
+		turn, _ := tool.TurnFrom(ctx)
+		memPath := tool.ResolveMemoryPath(b.memoryBase, turn)
+		if data, err := os.ReadFile(memPath); err == nil {
 			if mem := strings.TrimSpace(string(data)); mem != "" {
 				if r := []rune(mem); len(r) > maxMemoryRunes {
 					mem = string(r[:maxMemoryRunes]) + "\n...(memory truncated)"

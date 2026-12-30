@@ -223,7 +223,7 @@ func TestV3HardeningDefaults(t *testing.T) {
 		t.Errorf("gateway limits = %+v", cfg.Gateway)
 	}
 	h := cfg.Gateway.HTTP
-	if h.RateLimitPerMinute != 120 || h.RateLimitBurst != 30 || h.MaxBodyBytes != 1<<20 {
+	if h.RateLimitPerMinute != 120 || h.RateLimitBurst != 30 || h.MaxBodyBytes != 8<<20 {
 		t.Errorf("http limits = %+v", h)
 	}
 	if len(h.CORSOrigins) != 1 || h.CORSOrigins[0] != "https://app.example.com" {

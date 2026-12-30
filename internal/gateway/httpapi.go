@@ -444,6 +444,18 @@ func (s *HTTPServer) clientKey(r *http.Request) string {
 }
 
 func clientIP(r *http.Request) string {
+	// Honour reverse-proxy client headers (nginx / Caddy / cloud LBs) after
+	// validating them, so per-IP rate limits bucket by the real client.
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		for _, part := range strings.Split(xff, ",") {
+			if ip := strings.TrimSpace(part); net.ParseIP(ip) != nil {
+				return ip
+			}
+		}
+	}
+	if xr := strings.TrimSpace(r.Header.Get("X-Real-IP")); xr != "" && net.ParseIP(xr) != nil {
+		return xr
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -662,6 +674,12 @@ func (s *HTTPServer) handleBotByName(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// SessionPager is optionally implemented by handlers that can page session
+// metadata in the data layer instead of loading every conversation.
+type SessionPager interface {
+	ListSessionsPage(botName, prefix string, limit, offset int) ([]SessionSummary, int, error)
+}
+
 func (s *HTTPServer) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -688,9 +706,36 @@ func (s *HTTPServer) handleSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		offset = n
 	}
+	// Accounts only see their own conversation namespace. Anonymous and static
+	// API key principals keep full visibility (single-operator mode), and an
+	// administrator account may opt into every namespace with all=1.
+	p := principalFrom(r)
+	prefix, scoped := sessionScope(p)
+	showAll := scoped && p.IsAdmin() && q.Get("all") == "1"
+	filterPrefix := ""
+	if scoped && !showAll {
+		filterPrefix = prefix
+	}
+	bot := strings.TrimSpace(q.Get("bot"))
+	page := []SessionSummary{}
+	total := 0
+	if sp, ok := s.handler.(SessionPager); ok {
+		list, n, err := sp.ListSessionsPage(bot, filterPrefix, limit, offset)
+		if err != nil {
+			msg, status := userFacingError(err)
+			s.log.Error("list sessions failed", "err", err)
+			writeError(w, status, msg)
+			return
+		}
+		if list != nil {
+			page = list
+		}
+		total = n
+		writeJSON(w, http.StatusOK, map[string]any{"sessions": page, "total": total, "limit": limit, "offset": offset})
+		return
+	}
 	var sessions []SessionSummary
 	if sl, ok := s.handler.(SessionLister); ok {
-		bot := strings.TrimSpace(q.Get("bot"))
 		list, err := sl.ListSessions(bot)
 		if err != nil {
 			msg, status := userFacingError(err)
@@ -700,16 +745,10 @@ func (s *HTTPServer) handleSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		sessions = list
 	}
-	// Accounts only see their own conversation namespace. Anonymous and static
-	// API key principals keep full visibility (single-operator mode), and an
-	// administrator account may opt into every namespace with all=1.
-	p := principalFrom(r)
-	prefix, scoped := sessionScope(p)
-	showAll := scoped && p.IsAdmin() && q.Get("all") == "1"
-	if scoped && !showAll {
+	if filterPrefix != "" {
 		owned := make([]SessionSummary, 0, len(sessions))
 		for _, s := range sessions {
-			if strings.HasPrefix(s.ID, prefix) {
+			if strings.HasPrefix(s.ID, filterPrefix) {
 				owned = append(owned, s)
 			}
 		}
@@ -718,8 +757,7 @@ func (s *HTTPServer) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if sessions == nil {
 		sessions = []SessionSummary{}
 	}
-	total := len(sessions)
-	page := []SessionSummary{}
+	total = len(sessions)
 	if offset < total {
 		end := offset + limit
 		if end > total {
@@ -882,6 +920,29 @@ func (s *HTTPServer) canUseBot(r *http.Request, botName string) bool {
 	return d.OwnerID == 0 || d.OwnerID == p.UserID
 }
 
+// botAllowed reports whether botName exists and the caller may use it.
+func (s *HTTPServer) botAllowed(r *http.Request, botName string) bool {
+	botName = strings.TrimSpace(botName)
+	if botName == "" || !s.canUseBot(r, botName) {
+		return false
+	}
+	if bl, ok := s.handler.(BotLister); ok {
+		for _, b := range bl.ListBots() {
+			if b.Name == botName {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// operatorPrincipal reports admin / single-operator principals that may act
+// across accounts (usage views, approvals, routine delivery, events).
+func isOperator(p *Principal) bool {
+	return p != nil && (p.IsAdmin() || p.Source == "static" || p.Source == "anonymous")
+}
+
 // convIDFor namespaces API conversations per registered user so two accounts
 // reusing "default" never share history. Anonymous/static callers keep the
 // historical "http:<session>" namespace.
@@ -903,17 +964,22 @@ func (s *HTTPServer) convIDFor(p *Principal, sessionID string) string {
 }
 
 func (s *HTTPServer) chatTurnContext(r *http.Request, botName, sessionID, convID string) context.Context {
-	uid := ""
-	if p := principalFrom(r); p != nil && p.UserID > 0 {
-		uid = strconv.FormatInt(p.UserID, 10)
-	}
-	return tool.WithTurn(r.Context(), tool.Turn{
+	p := principalFrom(r)
+	turn := tool.Turn{
 		BotName:   botName,
 		Platform:  "http",
 		ChannelID: sessionID,
 		ConvID:    convID,
-		UserID:    uid,
-	})
+		RequestID: r.Header.Get("X-Request-Id"),
+	}
+	if p != nil {
+		turn.AccountUserID = p.UserID
+		turn.APIKeyID = p.KeyID
+		if p.UserID > 0 {
+			turn.UserID = strconv.FormatInt(p.UserID, 10)
+		}
+	}
+	return tool.WithTurn(r.Context(), turn)
 }
 
 func (s *HTTPServer) handleChat(w http.ResponseWriter, r *http.Request) {

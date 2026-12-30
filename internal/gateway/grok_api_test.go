@@ -337,9 +337,13 @@ func TestGrokBillingAndTeamAPI(t *testing.T) {
 		t.Fatalf("register bob = %d %s", rec.Code, rec.Body.String())
 	}
 	// Bob cannot switch to an unknown plan or touch admin's subscription (only self).
-	// Bob creates a team and becomes its owner.
+	// Bob cannot create a team on a paid plan himself; he must order an upgrade.
 	bobCookie := cookieHeader(sessionCookie(t, rec))
-	rec = doRequest(t, en.srv, http.MethodPost, "/api/team", `{"name":"Acme","plan":"pro"}`, bobCookie)
+	if rec := doRequest(t, en.srv, http.MethodPost, "/api/team", `{"name":"Acme","plan":"pro"}`, bobCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("bob creates pro team = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	// Bob creates a team on the default (free) plan and becomes its owner.
+	rec = doRequest(t, en.srv, http.MethodPost, "/api/team", `{"name":"Acme"}`, bobCookie)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create team = %d %s", rec.Code, rec.Body.String())
 	}

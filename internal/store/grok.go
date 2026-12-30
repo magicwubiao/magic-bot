@@ -9,10 +9,13 @@ import (
 	"time"
 )
 
-// Approval is a pending human-in-the-loop tool approval request.
+// Approval is a pending human-in-the-loop tool approval request. Requester is
+// a platform-prefixed identity (e.g. "user:12", "telegram:345") used for
+// ownership checks; UserID is kept for account-linked requests and reporting.
 type Approval struct {
 	ID          string     `json:"id"`
 	UserID      int64      `json:"user_id"`
+	Requester   string     `json:"requester,omitempty"`
 	Bot         string     `json:"bot"`
 	Platform    string     `json:"platform"`
 	ChannelID   string     `json:"channel_id"`
@@ -28,22 +31,22 @@ type Approval struct {
 
 func (d *DB) CreateApproval(ctx context.Context, a *Approval) error {
 	_, err := d.ExecContext(ctx,
-		`INSERT INTO approvals (id, user_id, bot, platform, channel_id, conv_id, tool, args, status, requested_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-		a.ID, a.UserID, a.Bot, a.Platform, a.ChannelID, a.ConvID, a.Tool, a.Args, formatTime(a.RequestedAt))
+		`INSERT INTO approvals (id, user_id, requester, bot, platform, channel_id, conv_id, tool, args, status, requested_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+		a.ID, a.UserID, a.Requester, a.Bot, a.Platform, a.ChannelID, a.ConvID, a.Tool, a.Args, formatTime(a.RequestedAt))
 	if err != nil {
 		return fmt.Errorf("store: create approval: %w", err)
 	}
 	return nil
 }
 
-const approvalColumns = `id, user_id, bot, platform, channel_id, conv_id, tool, args, status, reason, resolved_by, requested_at, resolved_at`
+const approvalColumns = `id, user_id, requester, bot, platform, channel_id, conv_id, tool, args, status, reason, resolved_by, requested_at, resolved_at`
 
 func scanApproval(row rowScanner) (*Approval, error) {
 	var a Approval
 	var req string
 	var resolved sql.NullString
-	if err := row.Scan(&a.ID, &a.UserID, &a.Bot, &a.Platform, &a.ChannelID, &a.ConvID, &a.Tool, &a.Args, &a.Status, &a.Reason, &a.ResolvedBy, &req, &resolved); err != nil {
+	if err := row.Scan(&a.ID, &a.UserID, &a.Requester, &a.Bot, &a.Platform, &a.ChannelID, &a.ConvID, &a.Tool, &a.Args, &a.Status, &a.Reason, &a.ResolvedBy, &req, &resolved); err != nil {
 		return nil, err
 	}
 	a.RequestedAt = parseTime(req)
@@ -66,14 +69,28 @@ func (d *DB) ApprovalByID(ctx context.Context, id string) (*Approval, error) {
 }
 
 func (d *DB) ListApprovals(ctx context.Context, status string, limit int) ([]Approval, error) {
+	return d.ListApprovalsFor(ctx, "", status, limit)
+}
+
+// ListApprovalsFor lists approvals, optionally restricted to one requester
+// identity (empty means all requesters).
+func (d *DB) ListApprovalsFor(ctx context.Context, requester, status string, limit int) ([]Approval, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	q := `SELECT ` + approvalColumns + ` FROM approvals`
+	var conds []string
 	var args []any
 	if status != "" {
-		q += ` WHERE status = ?`
+		conds = append(conds, `status = ?`)
 		args = append(args, status)
+	}
+	if requester != "" {
+		conds = append(conds, `requester = ?`)
+		args = append(args, requester)
+	}
+	if len(conds) > 0 {
+		q += ` WHERE ` + strings.Join(conds, ` AND `)
 	}
 	q += ` ORDER BY requested_at DESC LIMIT ?`
 	args = append(args, limit)
@@ -631,16 +648,32 @@ func scanTeam(row rowScanner) (*Team, error) {
 
 func (d *DB) CreateTeam(ctx context.Context, t *Team) (*Team, error) {
 	now := d.now().UTC()
-	res, err := d.ExecContext(ctx, `INSERT INTO teams (name, owner_id, plan, token_quota, created_at) VALUES (?, ?, ?, ?, ?)`,
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: create team: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `INSERT INTO teams (name, owner_id, plan, token_quota, created_at) VALUES (?, ?, ?, ?, ?)`,
 		t.Name, t.OwnerID, t.Plan, t.TokenQuota, formatTime(now))
 	if err != nil {
 		return nil, fmt.Errorf("store: create team: %w", err)
 	}
-	t.ID, _ = res.LastInsertId()
-	t.CreatedAt = now
-	if _, err := d.ExecContext(ctx, `INSERT OR IGNORE INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)`, t.ID, t.OwnerID, formatTime(now)); err != nil {
-		return nil, err
+	id, _ := res.LastInsertId()
+	res, err = tx.ExecContext(ctx, `UPDATE users SET team_id = ? WHERE id = ? AND team_id = 0`, id, t.OwnerID)
+	if err != nil {
+		return nil, fmt.Errorf("store: create team owner: %w", err)
 	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)`, id, t.OwnerID, formatTime(now)); err != nil {
+		return nil, fmt.Errorf("store: create team member: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("store: commit team: %w", err)
+	}
+	t.ID = id
+	t.CreatedAt = now
 	return t, nil
 }
 
@@ -692,26 +725,57 @@ func (d *DB) TeamMembers(ctx context.Context, teamID int64) ([]TeamMember, error
 	return out, rows.Err()
 }
 
+// AddTeamMember adds userID to a team and mirrors the membership into
+// users.team_id in the same transaction. A user who already belongs to a
+// different team yields ErrConflict.
 func (d *DB) AddTeamMember(ctx context.Context, teamID, userID int64, role string) error {
 	if role == "" {
 		role = "member"
 	}
-	_, err := d.ExecContext(ctx, `INSERT OR IGNORE INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)`,
-		teamID, userID, role, formatTime(d.now()))
+	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: add team member: %w", err)
 	}
-	_, _ = d.ExecContext(ctx, `UPDATE users SET team_id = ? WHERE id = ? AND team_id = 0`, teamID, userID)
-	return nil
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE users SET team_id = ? WHERE id = ? AND (team_id = 0 OR team_id = ?)`, teamID, userID, teamID)
+	if err != nil {
+		return fmt.Errorf("store: add team member: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// Either the user does not exist or already belongs to another team.
+		var existing int64
+		err := tx.QueryRowContext(ctx, `SELECT team_id FROM users WHERE id = ?`, userID).Scan(&existing)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)`,
+		teamID, userID, role, formatTime(d.now())); err != nil {
+		return fmt.Errorf("store: add team member: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM team_members WHERE user_id = ? AND team_id != ?`, userID, teamID); err != nil {
+		return fmt.Errorf("store: add team member: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (d *DB) RemoveTeamMember(ctx context.Context, teamID, userID int64) error {
-	_, err := d.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ? AND user_id = ?`, teamID, userID)
+	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	_, _ = d.ExecContext(ctx, `UPDATE users SET team_id = 0 WHERE id = ? AND team_id = ?`, userID, teamID)
-	return nil
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ? AND user_id = ?`, teamID, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET team_id = 0 WHERE id = ? AND team_id = ?`, userID, teamID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *DB) UpdateTeam(ctx context.Context, t *Team) error {
@@ -737,7 +801,10 @@ type UserMeta struct {
 
 func (d *DB) UserMetaByID(ctx context.Context, userID int64) (UserMeta, error) {
 	var m UserMeta
-	err := d.QueryRowContext(ctx, `SELECT team_id, oidc_sub, plan FROM users WHERE id = ?`, userID).Scan(&m.TeamID, &m.OIDCSub, &m.Plan)
+	// team_members is the source of truth for membership.
+	err := d.QueryRowContext(ctx,
+		`SELECT COALESCE((SELECT m.team_id FROM team_members m WHERE m.user_id = users.id ORDER BY m.created_at LIMIT 1), 0), oidc_sub, plan FROM users WHERE id = ?`, userID).
+		Scan(&m.TeamID, &m.OIDCSub, &m.Plan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, ErrNotFound
 	}

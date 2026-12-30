@@ -38,12 +38,19 @@ const SUGGESTIONS = [
   { icon: Sparkles, text: "给我三个可落地的活动创意" },
 ];
 
-// Kept at module level so switching console views preserves the conversation.
+// Kept at module level so switching console views preserves the conversation
+// within the same signed-in account. Cleared on logout / account switch.
 const chatCache: { bot: string; session: string; messages: ChatMsg[] } = {
   bot: "",
   session: "default",
   messages: [],
 };
+
+export function resetChatCache() {
+  chatCache.bot = "";
+  chatCache.session = "default";
+  chatCache.messages = [];
+}
 
 const MAX_IMAGES = 4;
 

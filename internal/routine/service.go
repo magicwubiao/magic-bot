@@ -163,6 +163,12 @@ func (s *Service) Trigger(ctx context.Context, r *store.Routine, triggeredBy, ev
 	prompt := expand(r.Prompt, event, "")
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
+	// Attribute the turn to the routine owner so usage is billed to their
+	// account and per-user memory stays isolated.
+	rctx = tool.WithTurn(rctx, tool.Turn{
+		BotName: r.Bot, Platform: "routine", ChannelID: r.ID,
+		ConvID: "routine:" + r.ID, AccountUserID: r.OwnerID,
+	})
 	out, err := s.run(rctx, r.Bot, "routine:"+r.ID, prompt)
 	finish := s.now().UTC()
 	run.FinishedAt = finish
@@ -193,6 +199,13 @@ func (s *Service) Trigger(ctx context.Context, r *store.Routine, triggeredBy, ev
 
 // Emit triggers every enabled routine listening for event (exact or glob).
 func (s *Service) Emit(ctx context.Context, event, payload, idemKey string) (int, error) {
+	return s.EmitScoped(ctx, 0, true, event, payload, idemKey)
+}
+
+// EmitScoped triggers enabled routines listening for event. When all is false
+// only routines owned by ownerID are matched (regular API callers cannot
+// trigger other accounts' routines).
+func (s *Service) EmitScoped(ctx context.Context, ownerID int64, all bool, event, payload, idemKey string) (int, error) {
 	routines, err := s.db.ListRoutines(ctx, 0, true)
 	if err != nil {
 		return 0, err
@@ -200,6 +213,9 @@ func (s *Service) Emit(ctx context.Context, event, payload, idemKey string) (int
 	n := 0
 	for i := range routines {
 		r := routines[i]
+		if !all && r.OwnerID != ownerID {
+			continue
+		}
 		if !r.Enabled || strings.TrimSpace(r.Event) == "" || !matchEvent(r.Event, event) {
 			continue
 		}

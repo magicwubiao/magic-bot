@@ -6,7 +6,7 @@ import { TITLES } from "./nav";
 import { Layout } from "./components/Layout";
 import { AuthPage } from "./pages/AuthPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { ChatPage } from "./pages/ChatPage";
+import { ChatPage, resetChatCache } from "./pages/ChatPage";
 import { GroupPage } from "./pages/GroupPage";
 import { KBPage } from "./pages/KBPage";
 import { SkillsPage } from "./pages/SkillsPage";
@@ -87,6 +87,7 @@ export function App() {
     loadedRef.current = false;
     botsRef.current = [];
     setBots([]);
+    resetChatCache();
     setMe((prev) => ({
       authenticated: false,
       has_users: true,
@@ -98,6 +99,17 @@ export function App() {
   useEffect(() => {
     void refreshMe();
   }, [refreshMe]);
+
+  // Drop cached chat messages whenever the signed-in account changes (logout,
+  // expiry, or switching accounts without a full page reload).
+  const lastUserKey = useRef<string>("");
+  useEffect(() => {
+    const key = me?.authenticated && me.user ? String(me.user.id ?? me.user.email ?? "") : "";
+    if (lastUserKey.current && lastUserKey.current !== key) {
+      resetChatCache();
+    }
+    lastUserKey.current = key;
+  }, [me]);
 
   useEffect(() => {
     const onHash = () => {

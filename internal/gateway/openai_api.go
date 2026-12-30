@@ -393,8 +393,13 @@ func usageJSON(u llm.Usage) map[string]any {
 	return map[string]any{"prompt_tokens": u.PromptTokens, "completion_tokens": u.CompletionTokens, "total_tokens": total}
 }
 
-// recordGatewayUsage persists a billable event when the store is enabled.
+// recordGatewayUsage persists a billable event for an OpenAI-compatible call.
 func (s *HTTPServer) recordGatewayUsage(ctx context.Context, p *Principal, model string, u llm.Usage, outcome string, latency time.Duration, rid string) {
+	s.recordUsage(ctx, p, "openai-gateway", model, u, outcome, latency, rid)
+}
+
+// recordUsage persists one billable or quota-relevant event in usage_events.
+func (s *HTTPServer) recordUsage(ctx context.Context, p *Principal, bot, model string, u llm.Usage, outcome string, latency time.Duration, rid string) {
 	if s.db == nil {
 		return
 	}
@@ -403,7 +408,7 @@ func (s *HTTPServer) recordGatewayUsage(ctx context.Context, p *Principal, model
 		total = u.PromptTokens + u.CompletionTokens
 	}
 	ev := &store.UsageEvent{
-		Bot: "openai-gateway", Model: model,
+		Bot: bot, Model: model,
 		PromptTokens: int64(u.PromptTokens), CompletionTokens: int64(u.CompletionTokens), TotalTokens: int64(total),
 		Outcome: outcome, LatencyMS: latency.Milliseconds(), RequestID: rid,
 	}

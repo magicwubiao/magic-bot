@@ -11,7 +11,7 @@
 - **Agent 循环**：OpenAI 兼容接口（DeepSeek / OpenAI / Ollama / vLLM / 硅基流动…），tool calling 多轮循环、流式输出、`temperature`/`top_p`/`max_tokens`/`response_format` 参数透传
 - **内置工具**（按 Bot 白名单裁剪，单次执行默认 30s 超时）
   - `web_search` 联网搜索（DuckDuckGo）· `web_fetch` 抓取网页并转纯文本
-  - `current_time` · `calculator` 数学表达式求值 · `remember` / `recall_memory` 长期记忆 · `remind` / `list_reminders` / `cancel_reminder` 定时提醒
+  - `current_time` · `calculator` 数学表达式求值 · `remember` / `recall_memory` 长期记忆（按账号 / 平台用户 / 会话隔离存储，不同用户之间不共享）· `remind` / `list_reminders` / `cancel_reminder` 定时提醒
   - `knowledge_search` 知识库检索（配置了 `knowledge_bases` 的 Bot 自动获得）
   - **MCP 工具**：stdio JSON-RPC 2.0 与 **Streamable HTTP**（含 SSE 响应）两种传输，工具以 `mcp_<server>_<tool>` 暴露给模型
 - **0.5.0 新增能力**
@@ -24,7 +24,7 @@
   - **Bot 邮箱**：IMAP over TLS 收信、SMTP 发信（465 直连 TLS / 587 STARTTLS），多邮箱按收件人地址路由到不同 Bot，`email_send` 工具（默认需审批）
   - **语音与文档**：`/api/media/transcribe|speech|image|parse` 与 Bot 工具 `image_generate`、`text_to_speech`、`read_document`、`create_document`；纯 Go 生成/解析 docx/xlsx/pptx/pdf（无需 Office 依赖）
   - **模型路由与回退**：按关键词/长短/工具/图片条件选择模型，可配 fallback 链，主模型失败自动切换下一个候选
-  - **团队与订阅**：`billing.plans` 套餐（Token 池、席位数），团队共享月度配额；自选套餐切换、成员席位管理、团队用量统计
+  - **团队与订阅**：`billing.plans` 套餐（Token 池、席位数），团队共享月度配额（创建时按默认套餐初始化 `token_quota`，普通用户不可自选高级套餐）；套餐变更仅管理员可执行（订单由管理员确认收款后生效）、成员席位管理、团队用量统计
   - **模板市场**：发布/搜索/编辑/安装 Bot 模板（公开/私有控制），安装即运行时创建 Bot 并持久化（`dynamic_bots`），重启后自动恢复；可卸载动态 Bot
   - **SSO（OIDC）**：Discovery + 授权码流程 + JWKS 验签（RS256/PS256/ES256，拒绝 `alg=none`），校验 iss/exp/aud/nonce，域名白名单、自动建号/角色、已有邮箱自动关联
   - **PWA**：`/manifest.webmanifest`、`/sw.js`，控制台可安装为独立应用
@@ -46,7 +46,7 @@
 - **知识库 RAG**：文档切片（800 rune / 120 重叠）、向量化（配了 `embedding_model` 时调 `/embeddings`，否则自动回退关键词检索）、向量余弦 + 关键词混合检索、`knowledge_search` 工具、完整管理 API
 - **内容安全**：输入/输出 banned words 过滤（命中即拦截，不调用模型、不落会话）、`errs.Blocked` 统一映射、`magicbot_moderation_blocked_total{stage}` 指标
 - **可靠性与可观测性**：LLM 重试退避/并发上限、网关并发与限流、Prometheus `/metrics`（需管理员）、`/healthz`、`/readyz`、`/api/stats`、结构化日志、`-check` 配置校验
-- **持久化**：SQLite（WAL，`data/magic-bot.db`，schema v3，自动从 v1/v2 迁移）存账号、会话、Key、用量、知识库、审计、审批、技能、例行任务与执行记录、OAuth 账号（加密令牌）、模板、团队、动态 Bot；启动时自动迁移旧 `data/sessions/*.json`；记忆/提醒仍为文件持久化
+- **持久化**：SQLite（WAL 多连接，最多 8 个连接、写事务 `_txlock=immediate`，`data/magic-bot.db`，schema v4，自动从 v1/v2/v3 迁移）存账号、会话、Key、用量、知识库、审计、审批、技能、例行任务与执行记录、OAuth 账号（加密令牌）、模板、团队、动态 Bot；启动时自动迁移旧 `data/sessions/*.json`；记忆/提醒仍为文件持久化（记忆按身份分文件，见上）
 - **Web 安全**：安全响应头（CSP/X-Frame-Options/nosniff/Referrer-Policy）、可选 CORS 白名单、请求体上限、请求 ID、常量时间密钥比较、SSRF 防护（解析全部 IP 并逐跳复验重定向）、登录与接口限流、连接器令牌加密、OIDC 验签与状态/nonce 校验
 
 ## 快速开始
@@ -207,9 +207,9 @@ curl -s http://127.0.0.1:8765/v1/models -H 'Authorization: Bearer mb_...'
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/approvals?status=&limit=` | 审批列表（`pending` / `approved` / `rejected` / `expired`） |
+| GET | `/api/approvals?status=&limit=` | 审批列表（`pending` / `approved` / `rejected` / `expired`）；管理员可见全部，普通用户仅返回自己发起的请求 |
 | GET | `/api/approvals/{id}` | 审批详情 |
-| POST | `/api/approvals/{id}/resolve` | `{"approve":true/false,"reason"}` 裁决并唤醒等待中的回合；非 pending 返回 409 |
+| POST | `/api/approvals/{id}/resolve` | `{"approve":true/false,"reason"}` 裁决并唤醒等待中的回合；仅审批请求者或管理员可裁决，越权/非 pending 返回 403/409 |
 | GET/POST | `/api/skills` | 列出 / 新建（同名更新）技能：`{"name","description","content"}` |
 | GET/PATCH/DELETE | `/api/skills/{id}` | 详情 / 修改 `description/content/enabled` / 删除 |
 | POST | `/api/skills/record` | `{"session_id","bot?","name?"}` 用模型从会话提炼技能 |
@@ -228,8 +228,8 @@ curl -s http://127.0.0.1:8765/v1/models -H 'Authorization: Bearer mb_...'
 | POST | `/api/media/image` | `{"prompt","size?","bot?"}` → 生成图片（base64 与 MIME） |
 | POST | `/api/media/parse` | JSON `{"filename","content_base64"|"data_base64"|"data_url","bot?"}` 或 multipart `file` → 解析 docx/xlsx/pptx/pdf/html 文本 |
 | GET | `/api/billing/plans` | 套餐列表与 `default_plan` |
-| GET/POST | `/api/billing/subscription` | 查询当前套餐与本月用量 / 自选切换 `{"plan"}`（管理员可加 `user_id` 改他人） |
-| GET/POST | `/api/team` | 我的团队（含成员与本月用量）/ 创建团队 `{"name","plan?"}` |
+| GET/POST | `/api/billing/subscription` | 查询当前套餐与本月用量 / 管理员切换套餐 `{"plan"}`（可加 `user_id` 改他人；普通用户返回 403，请通过订单流程） |
+| GET/POST | `/api/team` | 我的团队（含成员与本月用量）/ 创建团队 `{"name","plan?"}`（普通用户只能使用默认/免费套餐，指定其他套餐返回 403；`token_quota` 按套餐 `monthly_tokens` 初始化） |
 | POST | `/api/team/members` · DELETE `/api/team/members/{user_id}` | 添加成员 `{"email","role?","plan"}`（受 `max_seats` 限制）/ 移除成员（拥有者不可移除） |
 | GET/POST | `/api/team/invites` | 团队拥有者/管理员：邀请列表（含 `pending` 计数）/ 创建邀请 `{"email","role?"}`（返回 `invite`、`invite_url`、`email_sent`；7 天有效） |
 | DELETE | `/api/team/invites/{id}` | 撤销待接受的邀请 |
@@ -316,7 +316,7 @@ curl -s http://127.0.0.1:8765/v1/models -H 'Authorization: Bearer mb_...'
 2. Cookie `mb_session`（HttpOnly、SameSite=Lax，HTTPS 下自动加 Secure；非 GET 请求校验 `Origin`/`Referer` 与 Host 同源）。
 3. 若未配置静态 `api_key` 且尚未有任何账户：允许匿名引导（仅用于首次初始化），创建首个账户后关闭。
 
-登录/注册接口按 IP 限流（20/min，突发 5）；个人 Key 可设置独立 RPM 限流与月度 Token 限额。
+登录/注册接口按 IP 限流（20/min，突发 5）；个人 Key 可设置独立 RPM 限流与月度 Token 限额。客户端 IP 优先取 `X-Forwarded-For` 首个合法地址与 `X-Real-IP`，回退到 `RemoteAddr`；**反代必须自行追加/覆盖这两个请求头**，否则客户端可伪造 IP 绕过基于 IP 的限流。
 
 ### Prometheus 指标
 
@@ -340,8 +340,8 @@ make docker           # 构建容器镜像
 - **Docker**：多阶段构建（Node 22 构建 `web/dist` + Go `CGO_ENABLED=0` 静态二进制 + alpine + 非 root 用户，暴露 8765/8766）；`docker-compose.yml` 只读根文件系统、`no-new-privileges`、`tmpfs /tmp`、健康检查，`./data` 挂载（包含 SQLite 数据库）。
 - **systemd**：`deploy/magic-bot.service` 带 `NoNewPrivileges`、`ProtectSystem=strict`、`PrivateTmp`，仅 `data` 目录可写。
 - **CI**：`.github/workflows/ci.yml` 执行 Node 构建前端、gofmt/vet/`go test -race`/build/smoke。
-- **反向代理**：公网通过 Nginx/Caddy 终止 TLS 转发到 `127.0.0.1:8765`（服务本身只讲 HTTP；Cookie 的 `Secure` 依据 TLS 或 `X-Forwarded-Proto: https` 判断，反代请透传该头）；Webhook 端口仅对内网/反代开放。
-- **备份**：备份 `data/` 目录即可（`magic-bot.db` 与 WAL 文件、记忆文件、提醒）。SQLite 单连接 WAL 模式，请勿多实例同时挂载同一数据目录。
+- **反向代理**：公网通过 Nginx/Caddy 终止 TLS 转发到 `127.0.0.1:8765`（服务本身只讲 HTTP；Cookie 的 `Secure` 依据 TLS 或 `X-Forwarded-Proto: https` 判断，反代请透传该头）；反代需覆盖写入 `X-Forwarded-For`/`X-Real-IP`（丢弃客户端自带的同名头），Webhook 端口仅对内网/反代开放。
+- **备份**：备份 `data/` 目录即可（`magic-bot.db` 与 WAL 文件、记忆文件、提醒）。SQLite 为 WAL 多连接模式（最多 8 连接，写事务以 `_txlock=immediate` 串行化），请勿多实例同时挂载同一数据目录。
 - **端到端冒烟**：`python scripts/smoke.py --bin bin/magic-bot.exe` 会启动真实二进制 + 假 OpenAI 服务 + 假钉钉接收端，覆盖静态密钥 / 账号注册登录 / CSRF / RBAC、工具流式、多模态、审核拦截、API Key、知识库、`/v1` 网关闭环、配额、用量报表、审计、指标、安全头、钉钉签名回调与 `-check`。
 
 ## 项目结构

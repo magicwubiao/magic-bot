@@ -36,13 +36,21 @@ type Tool interface {
 }
 
 // Turn carries the delivery context of the current message so tools (e.g.
-// remind) know where the conversation lives.
+// remind, memory) know where the conversation lives and which account owns it.
 type Turn struct {
 	BotName   string
 	Platform  string
 	ChannelID string
 	UserID    string
 	ConvID    string
+	// AccountUserID is the local account id for web/API principals (0 for
+	// external chat platforms, where UserID is the platform's own id).
+	AccountUserID int64
+	// APIKeyID is the API key used for the turn (0 for browser sessions and
+	// external chat platforms).
+	APIKeyID int64
+	// RequestID correlates usage records with request logs.
+	RequestID string
 }
 
 type turnKey struct{}

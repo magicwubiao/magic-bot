@@ -23,16 +23,16 @@ var (
 	ErrConflict = errors.New("store: conflict")
 )
 
-// DB wraps the SQLite connection pool. A single connection is used so that
-// PRAGMAs (foreign_keys, busy_timeout, journal_mode) apply to every query and
-// concurrent writers never hit SQLITE_BUSY.
+// DB wraps the SQLite connection pool. File-backed databases run in WAL mode
+// with per-connection PRAGMAs baked into the DSN so concurrent readers never
+// block and writers wait up to busy_timeout instead of failing immediately.
 type DB struct {
 	*sql.DB
 	path string
 	now  func() time.Time
 }
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 var migrationsV1 = []string{
 	`CREATE TABLE users (
@@ -251,24 +251,56 @@ var migrationsV2 = []string{
 	)`,
 }
 
+// migrationsV4 adds a platform-prefixed requester identity to approvals so
+// ownership checks no longer rely on parsing a numeric user id.
+var migrationsV4 = []string{
+	`ALTER TABLE approvals ADD COLUMN requester TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX idx_approvals_requester ON approvals(requester, requested_at)`,
+	// Backfill users.team_id from team_members (the source of truth) for rows
+	// written by older versions that only inserted the membership row.
+	`UPDATE users SET team_id = (
+		SELECT m.team_id FROM team_members m WHERE m.user_id = users.id ORDER BY m.created_at LIMIT 1
+	) WHERE team_id = 0 AND EXISTS (SELECT 1 FROM team_members m WHERE m.user_id = users.id)`,
+}
+
 // Open opens (creating if needed) the SQLite database at path and applies
 // schema migrations.
 func Open(path string) (*DB, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("store: path is required")
 	}
-	if path != ":memory:" && !strings.HasPrefix(path, "file:") {
+	memory := path == ":memory:"
+	if !memory && !strings.HasPrefix(path, "file:") {
 		dir := filepath.Dir(path)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, fmt.Errorf("store: create data dir: %w", err)
 		}
 	}
-	sqlDB, err := sql.Open("sqlite", path)
+	dsn := path
+	if !memory {
+		// PRAGMAs are applied per connection by the driver; URL values are
+		// percent-encoded so the SQLite driver parses "_pragma" as a query key.
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		if !strings.Contains(dsn, "_pragma=") {
+			dsn += sep + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_txlock=immediate"
+		}
+	}
+	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open: %w", err)
 	}
-	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
+	if memory {
+		// In-memory databases are per-connection; keep a single shared one.
+		sqlDB.SetMaxOpenConns(1)
+		sqlDB.SetMaxIdleConns(1)
+	} else {
+		// WAL allows one writer alongside concurrent readers.
+		sqlDB.SetMaxOpenConns(8)
+		sqlDB.SetMaxIdleConns(4)
+	}
 	d := &DB{DB: sqlDB, path: path, now: time.Now}
 	pragmas := []string{
 		"PRAGMA journal_mode=WAL",
@@ -335,7 +367,10 @@ func (d *DB) migrate(ctx context.Context) error {
 	if err := apply(2, migrationsV2); err != nil {
 		return err
 	}
-	return apply(3, migrationsV3)
+	if err := apply(3, migrationsV3); err != nil {
+		return err
+	}
+	return apply(4, migrationsV4)
 }
 
 // Close closes the database.

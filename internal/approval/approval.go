@@ -21,7 +21,8 @@ import (
 // Request describes a tool call waiting for a human decision.
 type Request struct {
 	ID        string
-	UserID    int64
+	UserID    int64  // local account id when the requester is a local account
+	Requester string // platform-prefixed identity, e.g. "user:12" or "telegram:345"
 	Bot       string
 	Platform  string
 	ChannelID string
@@ -108,7 +109,7 @@ func (m *Manager) Ask(ctx context.Context, req Request) (bool, string) {
 	}()
 
 	rec := &store.Approval{
-		ID: id, UserID: req.UserID, Bot: req.Bot, Platform: req.Platform,
+		ID: id, UserID: req.UserID, Requester: req.Requester, Bot: req.Bot, Platform: req.Platform,
 		ChannelID: req.ChannelID, ConvID: req.ConvID, Tool: req.Tool,
 		Args: req.Args, Reason: req.Reason, RequestedAt: m.now().UTC(),
 	}
@@ -204,6 +205,15 @@ func (m *Manager) List(ctx context.Context, status string, limit int) ([]store.A
 		return []store.Approval{}, nil
 	}
 	return m.db.ListApprovals(ctx, status, limit)
+}
+
+// ListFor returns recent approvals filtered by status and (when requester is
+// non-empty) requester identity.
+func (m *Manager) ListFor(ctx context.Context, requester, status string, limit int) ([]store.Approval, error) {
+	if m.db == nil {
+		return []store.Approval{}, nil
+	}
+	return m.db.ListApprovalsFor(ctx, requester, status, limit)
 }
 
 func newID() string {

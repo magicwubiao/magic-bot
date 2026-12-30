@@ -85,3 +85,33 @@ func TestFilterAndForBot(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryToolsAreScopedPerTurn(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "memories", "bot.md")
+	reg := NewRegistry(discardLogger())
+	for _, tl := range MemoryTools(base) {
+		reg.Register(tl)
+	}
+	ctxA := WithTurn(context.Background(), Turn{Platform: "http", AccountUserID: 11})
+	ctxB := WithTurn(context.Background(), Turn{Platform: "http", AccountUserID: 22})
+	ctxSlack := WithTurn(context.Background(), Turn{Platform: "slack", UserID: "U1"})
+
+	if out := reg.Execute(ctxA, "remember", json.RawMessage(`{"content":"A 喜欢 Go"}`)); !strings.HasPrefix(out, "已写入") {
+		t.Fatalf("remember A = %q", out)
+	}
+	if out := reg.Execute(ctxA, "recall_memory", nil); !strings.Contains(out, "A 喜欢 Go") {
+		t.Errorf("recall A = %q", out)
+	}
+	if out := reg.Execute(ctxB, "recall_memory", nil); out != "（长期记忆为空）" {
+		t.Errorf("recall B leaked A's memory: %q", out)
+	}
+	if out := reg.Execute(ctxSlack, "recall_memory", nil); out != "（长期记忆为空）" {
+		t.Errorf("recall Slack leaked A's memory: %q", out)
+	}
+	if p := ResolveMemoryPath(base, Turn{AccountUserID: 11}); p == base || !strings.HasPrefix(p, filepath.Join(filepath.Dir(base), "bot")+string(filepath.Separator)) {
+		t.Errorf("scoped path = %q", p)
+	}
+	if p := ResolveMemoryPath(base, Turn{}); p != base {
+		t.Errorf("no-identity path = %q, want base", p)
+	}
+}

@@ -2,6 +2,23 @@
 
 ## 0.5.1（未发布）— 能力补齐与安全加固
 
+### 设计缺陷修复（安全 / 多租户 / 数据层 / 一致性）
+- **聊天用量纳入计量**：Bot 每次模型调用经 `Manager.SetUsageSink` 汇总 Token 并写入 `usage_events`（含 request_id / 账号 / API Key / 模型 / 成本 / 耗时），与 `/v1` 网关共用月度配额与报表；例行任务触发的回合归属任务 owner
+- **防套餐自升级**：`POST /api/billing/subscription` 仅管理员可调用（普通用户 403，走订单确认流程）；`POST /api/team` 普通用户只能创建默认套餐团队；团队 `token_quota` 按 `plans.monthly_tokens` 初始化（此前恒为 0）
+- **审批（HITL）身份隔离**：`approvals` 新增 `requester` 列（schema v4，按身份前缀 `user:` / `telegram:` / `slack:channel:` / `conv:` 记录）；非本地账号不再被强转成 `user_id=0` 共享审批；`GET /api/approvals` 对普通用户仅返回本人请求，`GET/POST /api/approvals/{id}(/resolve)` 校验请求者或管理员（403）
+- **长期记忆按身份隔离**：`remember` / `recall_memory` 与系统提示词记忆读取统一走 `tool.ResolveMemoryPath`，按账号 / 平台用户 / 会话分文件存储，不再跨租户共享 `<bot>.md`（兼容无身份的旧调用回退到原路径）
+- **入口权限与配额补齐**：`/api/group/chat`、`/api/media/transcribe|speech|image`（含用量记账）、`/api/routines` 创建与立即执行、`/api/events/*`（普通用户只能触发自己的例行任务）、模板安装（新增每用户动态 Bot 上限 10）与 `/api/skills/record` 均校验 `canUseBot` 与配额；普通用户不可向外部渠道（telegram/slack 等）投递例行任务
+- **技能提炼会话隔离**：`POST /api/skills/record` 仅在静态/匿名调用时才回退无命名空间会话 ID，普通账号只能读取自己的会话
+- **会话存储与查询**：SQLite 改为 WAL 多连接（文件库最多 8 连接、`_txlock=immediate`，`:memory:` 保持单连接）；会话保存从「全删重插」改为增量重叠比对（只删除被裁掉的前缀并追加新消息）；`listSQL` 消除 N+1；新增 `ListSummaries` 在 SQL 层分页/过滤/计数，`GET /api/sessions` 不再全量拉回内存分页
+- **会话锁内存泄漏**：`Bot.locks` 改为带引用计数的 map，回合结束归零即回收
+- **团队归属一致性**：`CreateTeam` / `AddTeamMember` / `RemoveTeamMember` 事务化并同步维护 `users.team_id` 与 `team_members`（v4 自动回填），`UserMetaByID` 以 `team_members` 为准；冲突返回 409
+- **运行时注册表并发安全**：`mediaByBot` / `workspacesByBot` 访问加读写锁，动态 Bot provisioning 加互斥锁，避免 HTTP goroutine 并发写 map
+- **客户端 IP**：`clientIP` 支持 `X-Forwarded-For`（首个合法 IP）与 `X-Real-IP`，回退 `RemoteAddr`
+- **配置解析一致性**：默认请求体上限统一为 8 MiB（config 与 httpapi 一致）；修正 `workspace` 配置注释；配置 JSON 启用 `DisallowUnknownFields` 并拒绝尾部多余数据，拼错字段启动即报错
+- **前端缓存隔离**：退出登录或切换账号时调用 `resetChatCache()` 清空模块级聊天缓存，避免跨账号残留
+- **错误信息脱敏**：技能提炼、例行任务触发、媒体上游调用、OAuth 换 token、动态 Bot provisioning 等不再把上游 `err.Error()` 直接返回客户端（细节仅写日志）
+- 文档同步：README / SECURITY / CHANGELOG 更新订阅权限、审批隔离、记忆隔离、XFF 信任边界与 SQLite 多连接说明
+
 ### 安全隔离
 - 技能按 owner 隔离：`skills` 表唯一约束改为 `(owner_id, name)`；`skill_list/skill_read` 只读系统与本人技能，`skill_save` 不再覆盖他人/系统技能；`GET /api/skills/{id}` 校验所有者或管理员
 - 例行任务工具按会话 owner 隔离：`routine_create/list/delete/run` 只作用于当前账号自己的任务

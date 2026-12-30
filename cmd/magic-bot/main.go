@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -88,6 +89,11 @@ func run() error {
 	}
 	defer db.Close()
 
+	pricing := make(map[string]store.Price, len(cfg.Pricing))
+	for model, p := range cfg.Pricing {
+		pricing[model] = store.Price{PromptPerMillion: p.PromptPerMillion, CompletionPerMillion: p.CompletionPerMillion}
+	}
+
 	sessions := session.NewSQL(db.SQL())
 	if n, err := sessions.ImportLegacyDir(filepath.Join(cfg.DataDir, "sessions")); err != nil {
 		logger.Warn("legacy session import failed", "err", err)
@@ -100,6 +106,25 @@ func run() error {
 	}
 
 	manager := bot.NewManager(cfg.DefaultBot)
+	// Chat turns (all channels, including /api/chat) are recorded in the same
+	// usage_events ledger as /v1 so quotas, team pools and reports see them.
+	manager.SetUsageSink(func(ctx context.Context, rec bot.UsageRecord) {
+		price := pricing[rec.Model]
+		if p, err := db.PricingByModel(ctx, rec.Model); err == nil {
+			price = store.Price{PromptPerMillion: p.Prompt, CompletionPerMillion: p.Completion}
+		}
+		ev := &store.UsageEvent{
+			UserID: rec.UserID, APIKeyID: rec.APIKeyID, Bot: rec.Bot, Model: rec.Model,
+			PromptTokens: rec.PromptTokens, CompletionTokens: rec.CompletionTokens, TotalTokens: rec.TotalTokens,
+			CostMicros: store.CostMicros(rec.PromptTokens, rec.CompletionTokens, price),
+			Outcome:    rec.Outcome, LatencyMS: rec.Latency.Milliseconds(), RequestID: rec.RequestID,
+		}
+		wctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := db.RecordUsage(wctx, ev); err != nil {
+			logger.Warn("record chat usage failed", "bot", rec.Bot, "err", err)
+		}
+	})
 	clients := make(map[string]llm.Client, len(cfg.Providers))
 	providers := make(map[string]bot.ProviderInfo, len(cfg.Providers))
 	providerNames := make([]string, 0, len(cfg.Providers))
@@ -176,9 +201,15 @@ func run() error {
 	}
 	// Per-bot media services (the first provider with media models wins per
 	// bot); exposed to /api/media/* so any bot can be targeted with ?bot=name.
+	// A provisioner can add bots at runtime from HTTP goroutines, so both maps
+	// are guarded by mutexes.
 	mediaByBot := map[string]*media.Service{}
 	// workspacesByBot exposes each bot's managed workspace to /api/workspaces.
 	workspacesByBot := map[string]*workspace.Workspace{}
+	var (
+		mediaMu sync.RWMutex
+		wsMu    sync.RWMutex
+	)
 
 	// buildBot wires one bot from config: tools, workspace, skills, media,
 	// approval policy, model routing and prompt extras.
@@ -220,7 +251,9 @@ func run() error {
 		if wsErr != nil {
 			logger.Warn("workspace unavailable", "bot", name, "err", wsErr)
 		} else {
+			wsMu.Lock()
 			workspacesByBot[name] = ws
+			wsMu.Unlock()
 			for _, t := range ws.Tools() {
 				if allowExtraTool(bcfg.Tools, t.Name()) {
 					tools.Register(t)
@@ -237,7 +270,9 @@ func run() error {
 					TTSVoice:   pcfg.TTSVoice,
 					ImageModel: pcfg.ImageModel,
 				}, ws, logger)
+				mediaMu.Lock()
 				mediaByBot[name] = ms
+				mediaMu.Unlock()
 				for _, t := range ms.Tools() {
 					if allowExtraTool(bcfg.Tools, t.Name()) {
 						tools.Register(t)
@@ -316,7 +351,10 @@ func run() error {
 
 	// Runtime provisioning (template install): register a bot, persist it so it
 	// survives restarts.
+	var provisionMu sync.Mutex
 	manager.SetProvisioner(func(ctx context.Context, spec gateway.BotSpec) (string, error) {
+		provisionMu.Lock()
+		defer provisionMu.Unlock()
 		name := slugify(spec.Name)
 		if name == "" {
 			return "", fmt.Errorf("invalid bot name")
@@ -375,11 +413,9 @@ func run() error {
 		}), cfg.Gateway.Telegram.Bot)
 	}
 	if cfg.Gateway.HTTP.Enabled {
-		pricing := make(map[string]store.Price, len(cfg.Pricing))
-		for model, p := range cfg.Pricing {
-			pricing[model] = store.Price{PromptPerMillion: p.PromptPerMillion, CompletionPerMillion: p.CompletionPerMillion}
-		}
+		mediaMu.RLock()
 		httpMedia := mediaByBot[cfg.DefaultBot]
+		mediaMu.RUnlock()
 		gw.EnableHTTP(gateway.HTTPServerOptions{
 			Listen:             cfg.Gateway.HTTP.Listen,
 			APIKey:             cfg.Gateway.HTTP.APIKey,
@@ -407,9 +443,13 @@ func run() error {
 			PublicURL:          cfg.Gateway.HTTP.PublicURL,
 			Mailer:             accountMailer(cfg.Gateway.Email),
 			MediaResolver: func(bot string) *media.Service {
+				mediaMu.RLock()
+				defer mediaMu.RUnlock()
 				return mediaByBot[bot]
 			},
 			WorkspaceResolver: func(bot string) *workspace.Workspace {
+				wsMu.RLock()
+				defer wsMu.RUnlock()
 				return workspacesByBot[bot]
 			},
 		})

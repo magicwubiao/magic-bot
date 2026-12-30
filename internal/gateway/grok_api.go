@@ -21,6 +21,7 @@ import (
 	"github.com/magicwubiao/magic-bot/internal/media"
 	"github.com/magicwubiao/magic-bot/internal/skill"
 	"github.com/magicwubiao/magic-bot/internal/store"
+	"github.com/magicwubiao/magic-bot/internal/tool"
 )
 
 // BotSpec is the provisionable definition of a runtime-created bot.
@@ -122,6 +123,36 @@ func ownerIDOf(p *Principal) int64 {
 
 // --- Approvals --------------------------------------------------------------
 
+func approvalRequesterFor(p *Principal) string {
+	if p == nil || p.UserID <= 0 {
+		return ""
+	}
+	return "user:" + strconv.FormatInt(p.UserID, 10)
+}
+
+// canAccessApproval reports whether p may read or resolve a. Operators
+// (admins and static/anonymous keys) may access every request; regular users
+// only see requests made by their own local account.
+func canAccessApproval(p *Principal, a *store.Approval) bool {
+	if a == nil {
+		return false
+	}
+	if p == nil {
+		return false
+	}
+	if p.IsAdmin() || p.Source == "static" || p.Source == "anonymous" {
+		return true
+	}
+	if p.UserID <= 0 {
+		return false
+	}
+	if a.Requester != "" {
+		return a.Requester == approvalRequesterFor(p)
+	}
+	// Legacy rows created before Requester existed.
+	return a.UserID > 0 && a.UserID == p.UserID
+}
+
 func (s *HTTPServer) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -133,7 +164,18 @@ func (s *HTTPServer) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	}
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	list, err := s.opts.Approvals.List(r.Context(), status, limit)
+	p := principalFrom(r)
+	var (
+		list []store.Approval
+		err  error
+	)
+	if p != nil && (p.IsAdmin() || p.Source == "static" || p.Source == "anonymous") {
+		list, err = s.opts.Approvals.List(r.Context(), status, limit)
+	} else if req := approvalRequesterFor(p); req != "" {
+		list, err = s.opts.Approvals.ListFor(r.Context(), req, status, limit)
+	} else {
+		list, err = []store.Approval{}, nil
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list approvals")
 		return
@@ -171,7 +213,7 @@ func (s *HTTPServer) handleApprovalByID(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusNotFound, "approval not found")
 			return
 		}
-		if cur.UserID > 0 && p != nil && !p.IsAdmin() && p.UserID != cur.UserID {
+		if !canAccessApproval(p, cur) {
 			writeError(w, http.StatusForbidden, "approval belongs to another user")
 			return
 		}
@@ -202,6 +244,10 @@ func (s *HTTPServer) handleApprovalByID(w http.ResponseWriter, r *http.Request) 
 	rec, err := s.opts.Approvals.Get(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "approval not found")
+		return
+	}
+	if !canAccessApproval(principalFrom(r), rec) {
+		writeError(w, http.StatusForbidden, "approval belongs to another user")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"approval": rec})
@@ -350,10 +396,19 @@ func (s *HTTPServer) handleSkillRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	botName := s.resolveBotName(req.Bot)
 	p := principalFrom(r)
+	if !s.botAllowed(r, botName) {
+		writeError(w, http.StatusForbidden, "not allowed to use this bot")
+		return
+	}
+	if err := s.checkQuota(r.Context(), p); err != nil {
+		msg, status := userFacingError(err)
+		writeError(w, status, msg)
+		return
+	}
 	convID := s.convIDFor(p, req.SessionID)
 	detail, err := sr.GetSession(botName, convID)
-	if err != nil || detail == nil || len(detail.Messages) == 0 {
-		// Try without user namespace (anonymous/static or legacy sessions).
+	if (err != nil || detail == nil || len(detail.Messages) == 0) && (p == nil || p.UserID <= 0) {
+		// Legacy/anonymous callers keep the historical un-namespaced lookup.
 		detail, err = sr.GetSession(botName, req.SessionID)
 	}
 	if err != nil || detail == nil || len(detail.Messages) == 0 {
@@ -382,7 +437,8 @@ func (s *HTTPServer) handleSkillRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	name, desc, content, err := skill.Summarize(r.Context(), client, model, b.String())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.log.Warn("skill summarize failed", "bot", botName, "err", err)
+		writeError(w, http.StatusBadGateway, "failed to summarize conversation")
 		return
 	}
 	if strings.TrimSpace(req.Name) != "" {
@@ -394,7 +450,8 @@ func (s *HTTPServer) handleSkillRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	sk, err := skill.Save(r.Context(), s.db, ownerIDOf(p), name, desc, content)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.log.Error("skill record save failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to save skill")
 		return
 	}
 	s.audit(r, p, "skill.record", "skill:"+sk.Name, "session="+req.SessionID)
@@ -455,6 +512,14 @@ func (s *HTTPServer) handleRoutines(w http.ResponseWriter, r *http.Request) {
 		if rt.Platform == "http" {
 			rt.Platform, rt.ChannelID = "", ""
 		}
+		if !s.botAllowed(r, rt.Bot) {
+			writeError(w, http.StatusForbidden, "not allowed to use this bot")
+			return
+		}
+		if !routineDeliveryAllowed(p, rt.Platform) {
+			writeError(w, http.StatusForbidden, "only administrators can deliver routine output to chat channels")
+			return
+		}
 		if err := s.opts.Routines.Create(r.Context(), rt); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -495,6 +560,15 @@ func (s *HTTPServer) handleRoutineByID(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 				return
 			}
+			if !s.botAllowed(r, rt.Bot) {
+				writeError(w, http.StatusForbidden, "not allowed to use this bot")
+				return
+			}
+			if err := s.checkQuota(r.Context(), p); err != nil {
+				msg, status := userFacingError(err)
+				writeError(w, status, msg)
+				return
+			}
 			var req struct {
 				DryRun bool `json:"dry_run"`
 			}
@@ -505,7 +579,8 @@ func (s *HTTPServer) handleRoutineByID(w http.ResponseWriter, r *http.Request) {
 			}
 			run, err := s.opts.Routines.Trigger(r.Context(), &cp, "manual", "", "")
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
+				s.log.Error("routine trigger failed", "routine", id, "err", err)
+				writeError(w, http.StatusInternalServerError, "failed to run routine")
 				return
 			}
 			s.audit(r, p, "routine.run", "routine:"+id, run.Status)
@@ -597,6 +672,10 @@ func (s *HTTPServer) handleRoutineByID(w http.ResponseWriter, r *http.Request) {
 		if rt.Platform == "http" {
 			rt.Platform, rt.ChannelID = "", ""
 		}
+		if rt.Platform != "" && !routineDeliveryAllowed(p, rt.Platform) {
+			writeError(w, http.StatusForbidden, "only administrators can deliver routine output to chat channels")
+			return
+		}
 		if err := s.opts.Routines.Update(r.Context(), rt); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -615,6 +694,18 @@ func (s *HTTPServer) handleRoutineByID(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// routineDeliveryAllowed reports whether p may deliver routine output to an
+// external chat platform/channel. Regular accounts are limited to HTTP-side
+// routines (empty platform) so they cannot push messages into arbitrary
+// operator-configured channels.
+func routineDeliveryAllowed(p *Principal, platform string) bool {
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	if platform == "" || platform == "http" {
+		return true
+	}
+	return isOperator(p)
+}
+
 func (s *HTTPServer) handleEvent(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Routines == nil {
 		writeError(w, http.StatusNotImplemented, "routines are not enabled")
@@ -629,13 +720,22 @@ func (s *HTTPServer) handleEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "event name is required")
 		return
 	}
+	p := principalFrom(r)
+	ownerID := int64(0)
+	if !isOperator(p) {
+		if p == nil || p.UserID <= 0 {
+			writeError(w, http.StatusForbidden, "not allowed to emit events")
+			return
+		}
+		ownerID = p.UserID
+	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 256<<10))
-	n, err := s.opts.Routines.Emit(r.Context(), event, string(body), strings.TrimSpace(r.URL.Query().Get("idem")))
+	n, err := s.opts.Routines.EmitScoped(r.Context(), ownerID, isOperator(p), event, string(body), strings.TrimSpace(r.URL.Query().Get("idem")))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to emit event")
 		return
 	}
-	s.audit(r, principalFrom(r), "event.emit", "event:"+event, "matched="+strconv.Itoa(n))
+	s.audit(r, p, "event.emit", "event:"+event, "matched="+strconv.Itoa(n))
 	writeJSON(w, http.StatusOK, map[string]any{"event": event, "matched": n})
 }
 
@@ -774,7 +874,7 @@ func (s *HTTPServer) handleOAuthFlow(w http.ResponseWriter, r *http.Request) {
 		account, err := s.opts.Connectors.Exchange(r.Context(), uid, provider, code, redirect)
 		if err != nil {
 			s.log.Error("oauth exchange failed", "provider", provider, "err", err)
-			writeError(w, http.StatusBadGateway, "authorization exchange failed: "+err.Error())
+			writeError(w, http.StatusBadGateway, "authorization exchange failed")
 			return
 		}
 		s.audit(r, p, "oauth.connect", "connector:"+provider, "account="+account)
@@ -812,10 +912,39 @@ func (s *HTTPServer) handleGroupChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "too many bots (max 8)")
 		return
 	}
+	checkBots := req.Bots
+	if len(checkBots) == 0 {
+		checkBots = []string{s.handler.DefaultBot()}
+	}
+	for _, name := range checkBots {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			name = s.resolveBotName("")
+		}
+		if !s.botAllowed(r, name) {
+			writeError(w, http.StatusForbidden, "not allowed to use this bot")
+			return
+		}
+	}
+	p := principalFrom(r)
+	if err := s.checkQuota(r.Context(), p); err != nil {
+		msg, status := userFacingError(err)
+		writeError(w, status, msg)
+		return
+	}
 	if req.GroupID == "" {
 		req.GroupID = "default"
 	}
-	reply, err := gc.GroupReply(r.Context(), req.GroupID, req.Bots, strings.TrimSpace(req.Message))
+	turn := tool.Turn{
+		BotName: s.resolveBotName(""), Platform: "http",
+		ChannelID: req.GroupID, ConvID: "group:" + req.GroupID,
+		AccountUserID: p.UserID, APIKeyID: p.KeyID, RequestID: r.Header.Get("X-Request-Id"),
+	}
+	if p != nil && p.UserID > 0 {
+		turn.UserID = strconv.FormatInt(p.UserID, 10)
+	}
+	ctx := tool.WithTurn(r.Context(), turn)
+	reply, err := gc.GroupReply(ctx, req.GroupID, req.Bots, strings.TrimSpace(req.Message))
 	if err != nil {
 		msg, status := userFacingError(err)
 		writeError(w, status, msg)
@@ -848,6 +977,25 @@ func (s *HTTPServer) mediaUnavailable(w http.ResponseWriter, bot string) {
 		return
 	}
 	writeError(w, http.StatusNotImplemented, "media services are not enabled")
+}
+
+// authorizeMedia resolves the target bot and enforces bot ownership and quota
+// before any media model call.
+func (s *HTTPServer) authorizeMedia(w http.ResponseWriter, r *http.Request, bot string) (string, bool) {
+	name := strings.TrimSpace(bot)
+	if name == "" {
+		name = s.resolveBotName("")
+	}
+	if !s.botAllowed(r, name) {
+		writeError(w, http.StatusForbidden, "not allowed to use this bot")
+		return "", false
+	}
+	if err := s.checkQuota(r.Context(), principalFrom(r)); err != nil {
+		msg, status := userFacingError(err)
+		writeError(w, status, msg)
+		return "", false
+	}
+	return name, true
 }
 
 func (s *HTTPServer) handleMedia(w http.ResponseWriter, r *http.Request) {
@@ -924,6 +1072,11 @@ func (s *HTTPServer) handleMedia(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusRequestEntityTooLarge, "audio too large (max 16 MiB)")
 			return
 		}
+		start := time.Now()
+		bot, ok := s.authorizeMedia(w, r, bot)
+		if !ok {
+			return
+		}
 		svc := s.mediaFor(bot)
 		if svc == nil {
 			s.mediaUnavailable(w, bot)
@@ -931,9 +1084,12 @@ func (s *HTTPServer) handleMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		text, err := svc.Transcribe(r.Context(), filename, audio)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+			s.log.Warn("media transcribe failed", "bot", bot, "err", err)
+			s.recordUsage(r.Context(), principalFrom(r), bot, "media/transcribe", llm.Usage{}, "error", time.Since(start), r.Header.Get("X-Request-Id"))
+			writeError(w, http.StatusBadGateway, "audio transcription failed")
 			return
 		}
+		s.recordUsage(r.Context(), principalFrom(r), bot, "media/transcribe", llm.Usage{}, "ok", time.Since(start), r.Header.Get("X-Request-Id"))
 		writeJSON(w, http.StatusOK, map[string]any{"text": text})
 	case "speech":
 		var req struct {
@@ -953,6 +1109,11 @@ func (s *HTTPServer) handleMedia(w http.ResponseWriter, r *http.Request) {
 		if bot == "" {
 			bot = r.URL.Query().Get("bot")
 		}
+		start := time.Now()
+		bot, ok := s.authorizeMedia(w, r, bot)
+		if !ok {
+			return
+		}
 		svc := s.mediaFor(bot)
 		if svc == nil {
 			s.mediaUnavailable(w, bot)
@@ -960,9 +1121,12 @@ func (s *HTTPServer) handleMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		audio, mimeType, err := svc.Speech(r.Context(), req.Text, req.Voice)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+			s.log.Warn("media speech failed", "bot", bot, "err", err)
+			s.recordUsage(r.Context(), principalFrom(r), bot, "media/speech", llm.Usage{}, "error", time.Since(start), r.Header.Get("X-Request-Id"))
+			writeError(w, http.StatusBadGateway, "speech synthesis failed")
 			return
 		}
+		s.recordUsage(r.Context(), principalFrom(r), bot, "media/speech", llm.Usage{}, "ok", time.Since(start), r.Header.Get("X-Request-Id"))
 		format := strings.ToLower(strings.TrimSpace(req.Format))
 		if format == "" {
 			format = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
@@ -995,6 +1159,11 @@ func (s *HTTPServer) handleMedia(w http.ResponseWriter, r *http.Request) {
 		if bot == "" {
 			bot = r.URL.Query().Get("bot")
 		}
+		start := time.Now()
+		bot, ok := s.authorizeMedia(w, r, bot)
+		if !ok {
+			return
+		}
 		svc := s.mediaFor(bot)
 		if svc == nil {
 			s.mediaUnavailable(w, bot)
@@ -1002,9 +1171,12 @@ func (s *HTTPServer) handleMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		data, err := svc.GenerateImage(r.Context(), req.Prompt, req.Size)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+			s.log.Warn("media image failed", "bot", bot, "err", err)
+			s.recordUsage(r.Context(), principalFrom(r), bot, "media/image", llm.Usage{}, "error", time.Since(start), r.Header.Get("X-Request-Id"))
+			writeError(w, http.StatusBadGateway, "image generation failed")
 			return
 		}
+		s.recordUsage(r.Context(), principalFrom(r), bot, "media/image", llm.Usage{}, "ok", time.Since(start), r.Header.Get("X-Request-Id"))
 		mimeType := "image/png"
 		if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 {
 			mimeType = "image/jpeg"
@@ -1140,8 +1312,13 @@ func (s *HTTPServer) handleSubscription(w http.ResponseWriter, r *http.Request) 
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"plan": plan, "monthly_tokens": quota, "used_tokens": used})
 	case http.MethodPost:
-		// Self-service plan switch (assignment only; payment is external).
-		if p.UserID == 0 {
+		// Plan assignment is an administrative action. Self-service upgrades go
+		// through /api/billing/orders (paid plans await payment confirmation).
+		if !isOperator(p) {
+			writeError(w, http.StatusForbidden, "admin privileges required to change plans")
+			return
+		}
+		if p.UserID == 0 && !p.IsAdmin() {
 			writeError(w, http.StatusBadRequest, "requires a user account")
 			return
 		}
@@ -1159,6 +1336,10 @@ func (s *HTTPServer) handleSubscription(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 			uid = req.User
+		}
+		if uid <= 0 {
+			writeError(w, http.StatusBadRequest, "user_id is required")
+			return
 		}
 		if _, ok := s.planByID(req.Plan); !ok {
 			writeError(w, http.StatusBadRequest, "unknown plan")
@@ -1216,17 +1397,32 @@ func (s *HTTPServer) handleTeam(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "user already belongs to a team")
 			return
 		}
-		plan := strings.ToLower(strings.TrimSpace(req.Plan))
-		if plan == "" {
-			plan = s.opts.DefaultPlan
+		planID := strings.ToLower(strings.TrimSpace(req.Plan))
+		if planID == "" {
+			planID = strings.ToLower(strings.TrimSpace(s.opts.DefaultPlan))
 		}
-		if _, ok := s.planByID(plan); !ok {
+		planCfg, ok := s.planConfig(planID)
+		if !ok {
 			writeError(w, http.StatusBadRequest, "unknown plan")
 			return
 		}
-		t := &store.Team{Name: name, OwnerID: p.UserID, Plan: plan}
+		// Only administrators may create a team on a non-default (paid) plan;
+		// regular users start on the default plan and must order an upgrade.
+		defaultPlan := strings.ToLower(strings.TrimSpace(s.opts.DefaultPlan))
+		if defaultPlan == "" {
+			defaultPlan = "free"
+		}
+		if !strings.EqualFold(planCfg.ID, defaultPlan) && !isOperator(p) {
+			writeError(w, http.StatusForbidden, "admin privileges required to choose this plan")
+			return
+		}
+		t := &store.Team{Name: name, OwnerID: p.UserID, Plan: strings.ToLower(planCfg.ID), TokenQuota: planCfg.MonthlyTokens}
 		created, err := s.db.CreateTeam(r.Context(), t)
 		if err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				writeError(w, http.StatusConflict, "user already belongs to a team")
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "failed to create team")
 			return
 		}
@@ -1277,7 +1473,14 @@ func (s *HTTPServer) handleTeamMembers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.db.AddTeamMember(r.Context(), team.ID, u.ID, req.Role); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to add member")
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "user not found")
+		case errors.Is(err, store.ErrConflict):
+			writeError(w, http.StatusConflict, "user already belongs to a team")
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to add member")
+		}
 		return
 	}
 	s.audit(r, p, "team.member.add", "team:"+strconv.FormatInt(team.ID, 10), email)
@@ -1321,6 +1524,10 @@ func (s *HTTPServer) handleTeamMemberByID(w http.ResponseWriter, r *http.Request
 }
 
 // --- Templates --------------------------------------------------------------
+
+// maxDynamicBotsPerUser caps how many runtime-provisioned bots one regular
+// account may own so shared server provider capacity cannot be exhausted.
+const maxDynamicBotsPerUser = 10
 
 func templateMatches(q string, t store.BotTemplate) bool {
 	if q == "" {
@@ -1487,6 +1694,25 @@ func (s *HTTPServer) handleTemplateByID(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusNotImplemented, "runtime bot provisioning is not available")
 			return
 		}
+		if err := s.checkQuota(r.Context(), p); err != nil {
+			msg, status := userFacingError(err)
+			writeError(w, status, msg)
+			return
+		}
+		if p != nil && p.UserID > 0 && !isOperator(p) {
+			if list, err := s.db.ListDynamicBots(r.Context()); err == nil {
+				owned := 0
+				for _, d := range list {
+					if d.OwnerID == p.UserID {
+						owned++
+					}
+				}
+				if owned >= maxDynamicBotsPerUser {
+					writeError(w, http.StatusForbidden, "dynamic bot limit reached")
+					return
+				}
+			}
+		}
 		var req struct {
 			Name string `json:"name"`
 		}
@@ -1504,7 +1730,16 @@ func (s *HTTPServer) handleTemplateByID(w http.ResponseWriter, r *http.Request) 
 		}
 		name, err := prov.ProvisionBot(r.Context(), spec)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.log.Warn("template install failed", "template", t.ID, "err", err)
+			msg := err.Error()
+			switch {
+			case strings.Contains(msg, "already exists"):
+				writeError(w, http.StatusConflict, "a bot with this name already exists")
+			case strings.Contains(msg, "invalid bot name"):
+				writeError(w, http.StatusBadRequest, "invalid bot name")
+			default:
+				writeError(w, http.StatusInternalServerError, "failed to provision bot")
+			}
 			return
 		}
 		s.db.IncrementTemplateInstalls(r.Context(), t.ID)
