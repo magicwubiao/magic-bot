@@ -147,6 +147,16 @@ func (w *Workspace) noteHost(host string) {
 	}
 }
 
+// hasWindowsVolumePrefix reports whether p starts with a Windows drive
+// designator such as "C:" or "C:/", independent of the host OS.
+func hasWindowsVolumePrefix(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	c := p[0]
+	return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+}
+
 // Resolve maps a user supplied relative path inside the workspace and rejects
 // traversal or absolute paths escaping the root.
 func (w *Workspace) Resolve(rel string) (string, error) {
@@ -154,6 +164,12 @@ func (w *Workspace) Resolve(rel string) (string, error) {
 	rel = strings.ReplaceAll(rel, "\\", "/")
 	if rel == "" || rel == "." || rel == "/" {
 		return w.Root, nil
+	}
+	// Reject absolute paths the same way on every host OS: Windows drive
+	// letters ("C:/...", "C:...") and UNC prefixes ("//server/share") must
+	// not slip through as workspace-relative paths on Linux/macOS.
+	if hasWindowsVolumePrefix(rel) || strings.HasPrefix(rel, "//") {
+		return "", fmt.Errorf("path escapes workspace: %q", rel)
 	}
 	clean := filepath.Clean(filepath.FromSlash(strings.TrimLeft(rel, "/")))
 	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {

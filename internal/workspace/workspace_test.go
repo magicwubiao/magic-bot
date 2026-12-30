@@ -53,8 +53,10 @@ func TestResolveBlocksEscapes(t *testing.T) {
 			t.Errorf("Resolve(%q) should fail", bad)
 		}
 	}
-	if _, err := ws.Resolve("C:/Windows/win.ini"); err == nil {
-		t.Error("absolute Windows path should fail")
+	for _, bad := range []string{"C:/Windows/win.ini", "C:\\Windows\\win.ini", "c:/windows/win.ini", "C:relative-drive", "//server/share/file"} {
+		if _, err := ws.Resolve(bad); err == nil {
+			t.Errorf("absolute or drive-qualified path %q should fail", bad)
+		}
 	}
 }
 
