@@ -6,6 +6,8 @@ import { t as tr } from "../i18n";
 export interface DropdownOption {
   value: string;
   label: string;
+  /** Optional secondary line (time, counts, etc.). */
+  hint?: string;
 }
 
 interface DropdownProps {
@@ -102,7 +104,10 @@ export function Dropdown({
                     onSelect(o.value);
                   }}
                 >
-                  <span className="dropdown-item-label">{o.label}</span>
+                  <span className="dropdown-item-text">
+                    <span className="dropdown-item-label">{o.label}</span>
+                    {o.hint ? <span className="dropdown-item-hint">{o.hint}</span> : null}
+                  </span>
                   {active ? <Check size={13} aria-hidden="true" /> : null}
                 </button>
               );

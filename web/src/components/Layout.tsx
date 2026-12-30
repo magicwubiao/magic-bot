@@ -275,7 +275,9 @@ export function Layout({ view, children }: LayoutProps) {
             </div>
           </div>
         </header>
-        <section className={"view" + (view === "chat" ? " view-chat" : "")}>{children}</section>
+        <section className={"view" + (view === "chat" ? " view-chat" : "")}>
+          {view === "chat" ? children : <div className="view-inner">{children}</div>}
+        </section>
       </main>
 
       <CommandPalette

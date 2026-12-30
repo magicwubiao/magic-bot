@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { api, errMsg, uploadForm } from "../api";
 import { useApp } from "../context";
-import { copyText, imageFileToDataURL, mediaErr } from "../utils";
+import { copyText, fmtRelative, imageFileToDataURL, mediaErr } from "../utils";
 import { LogoMark } from "../components/Logo";
 import { Dropdown } from "../components/Dropdown";
 import { Markdown } from "../components/Markdown";
@@ -38,6 +38,7 @@ interface ChatMsg {
 interface SessionEntry {
   id: string;
   raw: string;
+  title: string;
   messages: number;
   updated_at: string;
 }
@@ -187,7 +188,7 @@ export function ChatPage() {
       setSessions([]);
       return;
     }
-    api<{ sessions?: Array<{ id: string; messages: number; updated_at: string }> }>(
+    api<{ sessions?: Array<{ id: string; title?: string; messages: number; updated_at: string }> }>(
       "/api/sessions?bot=" + encodeURIComponent(bot) + "&limit=30",
     )
       .then((data) => {
@@ -198,7 +199,7 @@ export function ChatPage() {
           (data.sessions || []).map((s) => {
             let id = s.id || "";
             if (uid > 0 && id.startsWith(prefix)) id = id.slice(prefix.length);
-            return { id, raw: s.id, messages: s.messages, updated_at: s.updated_at };
+            return { id, raw: s.id, title: s.title || "", messages: s.messages, updated_at: s.updated_at };
           }),
         );
       })
@@ -571,16 +572,22 @@ export function ChatPage() {
           />
 
           <Dropdown
+            className="history-dropdown"
             triggerClassName="ghost-select"
             title={tr("加载历史会话")}
             ariaLabel={tr("加载历史会话")}
             disabled={busy || sessionLoading}
-            value=""
+            value={session}
             emptyText={tr("暂无历史会话")}
-            options={sessions.map((s) => ({
-              value: s.id,
-              label: tr("{id}（{n} 条）", { id: s.id, n: s.messages }),
-            }))}
+            options={sessions.map((s) => {
+              const when = fmtRelative(s.updated_at);
+              const meta = [tr("{n} 条消息", { n: s.messages }), when].filter(Boolean).join(" · ");
+              return {
+                value: s.id,
+                label: s.title || tr("（空会话）"),
+                hint: s.title ? meta : (s.id ? s.id + " · " + meta : meta),
+              };
+            })}
             onSelect={(id) => {
               if (!id) return;
               const entry = sessions.find((s) => s.id === id);

@@ -330,6 +330,37 @@ type Summary struct {
 	ID        string
 	UpdatedAt time.Time
 	Messages  int
+	// Title is a short, human-readable label derived from the first user
+	// message so the console can list conversations by what they are about
+	// instead of exposing opaque session ids.
+	Title string
+}
+
+// titleFromContent turns the first line(s) of a user message into a compact
+// single-line label. It strips control whitespace and caps the rune length so
+// the sessions API never returns large bodies just to render a list.
+func titleFromContent(content string) string {
+	s := strings.Join(strings.Fields(content), " ")
+	if s == "" {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) > 60 {
+		return string(r[:60]) + "…"
+	}
+	return s
+}
+
+func firstUserTitle(msgs []Message) string {
+	for _, m := range msgs {
+		if m.Role != "user" {
+			continue
+		}
+		if t := titleFromContent(m.Content); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // ListSummaries returns conversation metadata whose id starts with prefix,
@@ -356,7 +387,7 @@ func (s *Store) ListSummaries(prefix string, limit, offset int) ([]Summary, int,
 		}
 		out := make([]Summary, 0, end-offset)
 		for _, c := range convs[offset:end] {
-			out = append(out, Summary{ID: c.ID, UpdatedAt: c.UpdatedAt, Messages: len(c.Messages)})
+			out = append(out, Summary{ID: c.ID, UpdatedAt: c.UpdatedAt, Messages: len(c.Messages), Title: firstUserTitle(c.Messages)})
 		}
 		return out, total, nil
 	}
@@ -366,7 +397,8 @@ func (s *Store) ListSummaries(prefix string, limit, offset int) ([]Summary, int,
 	}
 	if limit <= 0 {
 		rows, err := s.db.Query(
-			`SELECT s.id, s.updated_at, (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id)
+			`SELECT s.id, s.updated_at, (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id),
+			        COALESCE((SELECT substr(m.content, 1, 240) FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1), '')
 			 FROM chat_sessions s WHERE substr(s.id, 1, length(?)) = ?
 			 ORDER BY s.updated_at DESC, s.id LIMIT -1 OFFSET ?`, prefix, prefix, offset)
 		if err != nil {
@@ -375,7 +407,8 @@ func (s *Store) ListSummaries(prefix string, limit, offset int) ([]Summary, int,
 		return scanSummaries(rows, total)
 	}
 	rows, err := s.db.Query(
-		`SELECT s.id, s.updated_at, (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id)
+		`SELECT s.id, s.updated_at, (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id),
+		        COALESCE((SELECT substr(m.content, 1, 240) FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1), '')
 		 FROM chat_sessions s WHERE substr(s.id, 1, length(?)) = ?
 		 ORDER BY s.updated_at DESC, s.id LIMIT ? OFFSET ?`, prefix, prefix, limit, offset)
 	if err != nil {
@@ -389,11 +422,12 @@ func scanSummaries(rows *sql.Rows, total int) ([]Summary, int, error) {
 	out := []Summary{}
 	for rows.Next() {
 		var sm Summary
-		var updated string
-		if err := rows.Scan(&sm.ID, &updated, &sm.Messages); err != nil {
+		var updated, rawTitle string
+		if err := rows.Scan(&sm.ID, &updated, &sm.Messages, &rawTitle); err != nil {
 			return nil, 0, err
 		}
 		sm.UpdatedAt = parseSQLTime(updated)
+		sm.Title = titleFromContent(rawTitle)
 		out = append(out, sm)
 	}
 	if err := rows.Err(); err != nil {

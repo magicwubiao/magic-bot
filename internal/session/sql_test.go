@@ -141,3 +141,50 @@ func TestSQLStoreIncrementalSaveAndSummaries(t *testing.T) {
 		t.Fatalf("after replace = %+v", conv)
 	}
 }
+
+func TestListSummariesTitle(t *testing.T) {
+	sdb, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sdb.Close()
+	st := NewSQL(sdb.SQL())
+	base := time.Now()
+	if err := st.Save(&Conversation{ID: "bot|t1", UpdatedAt: base, Messages: []Message{
+		{Role: "user", Content: "  帮我  起草一份\n本周工作周报 ", Time: base},
+		{Role: "assistant", Content: "好的", Time: base},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Save(&Conversation{ID: "bot|t2", UpdatedAt: base.Add(time.Minute), Messages: []Message{
+		{Role: "assistant", Content: "系统开场", Time: base},
+		{Role: "user", Content: "总结一下文档要点", Time: base},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	page, total, err := st.ListSummaries("bot|", 10, 0)
+	if err != nil || total != 2 || len(page) != 2 {
+		t.Fatalf("page = %+v total=%d err=%v", page, total, err)
+	}
+	byID := map[string]Summary{}
+	for _, s := range page {
+		byID[s.ID] = s
+	}
+	if got := byID["bot|t1"].Title; got != "帮我 起草一份 本周工作周报" {
+		t.Errorf("t1 title = %q", got)
+	}
+	if got := byID["bot|t2"].Title; got != "总结一下文档要点" {
+		t.Errorf("t2 title = %q (should skip assistant message)", got)
+	}
+}
+
+func TestTitleFromContentCapsLength(t *testing.T) {
+	long := ""
+	for i := 0; i < 100; i++ {
+		long += "甲"
+	}
+	got := titleFromContent(long)
+	if r := []rune(got); len(r) != 61 {
+		t.Fatalf("title runes = %d, want 61 (60 + ellipsis)", len(r))
+	}
+}

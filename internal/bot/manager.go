@@ -300,6 +300,7 @@ func (m *Manager) ListSessionsPage(botName, prefix string, limit, offset int) ([
 	for _, c := range summaries {
 		out = append(out, gateway.SessionSummary{
 			ID:        strings.TrimPrefix(c.ID, strip),
+			Title:     c.Title,
 			UpdatedAt: c.UpdatedAt,
 			Messages:  c.Messages,
 		})

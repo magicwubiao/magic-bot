@@ -57,6 +57,7 @@ type BotInfo struct {
 // SessionSummary describes one stored conversation for the management API.
 type SessionSummary struct {
 	ID        string    `json:"id"`
+	Title     string    `json:"title,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Messages  int       `json:"messages"`
 }
