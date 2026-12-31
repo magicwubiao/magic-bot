@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtNum, fmtTime, fmtUSD, joinNames } from "../utils";
-import { confirmDialog } from "../components/Dialog";
+import { confirmDialog, promptDialog } from "../components/Dialog";
 
 interface Plan {
   id: string;
@@ -21,8 +21,10 @@ interface Subscription {
 }
 
 interface Team {
+  id?: number;
   name: string;
   plan?: string;
+  owner_id?: number;
 }
 
 interface Member {
@@ -51,8 +53,22 @@ interface Invite {
   accepted_at?: string;
 }
 
+interface Invoice {
+  id: number;
+  number: string;
+  order_id?: number;
+  user_id?: number;
+  plan: string;
+  amount_cents: number;
+  currency?: string;
+  provider?: string;
+  status: string;
+  created_at?: string;
+  refunded_at?: string;
+}
+
 export function TeamPage() {
-  const { toast, isAdmin, navigate } = useApp();
+  const { toast, isAdmin, navigate, user } = useApp();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [sub, setSub] = useState<Subscription>({});
   const [team, setTeam] = useState<Team | null>(null);
@@ -65,6 +81,7 @@ export function TeamPage() {
   const [tmRole, setTmRole] = useState("member");
 
   const [orders, setOrders] = useState<Order[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [invEmail, setInvEmail] = useState("");
   const [invRole, setInvRole] = useState("member");
@@ -80,7 +97,7 @@ export function TeamPage() {
 
   const load = useCallback(async () => {
     try {
-      const [t, p, s, o, inv] = await Promise.all([
+      const [t, p, s, o, inv, invc] = await Promise.all([
         api<{ team?: Team | null; members?: Member[] }>("/api/team").catch(() => ({
           team: null,
           members: [],
@@ -93,6 +110,9 @@ export function TeamPage() {
         })),
         api<{ orders?: Order[] }>("/api/billing/orders").catch(() => ({ orders: [] })),
         api<{ invites?: Invite[] }>("/api/team/invites").catch(() => ({ invites: [] })),
+        api<{ invoices?: Invoice[] }>("/api/billing/invoices?limit=100" + (isAdmin ? "&all=1" : "")).catch(
+          () => ({ invoices: [] }),
+        ),
       ]);
       setTeam(t.team || null);
       setMembers(t.members || []);
@@ -100,13 +120,14 @@ export function TeamPage() {
       setSub(s || {});
       setOrders(o.orders || []);
       setInvites(inv.invites || []);
+      setInvoices(invc.invoices || []);
       setTmPlan((prev) => prev || (p.plans && p.plans[0] ? p.plans[0].id : ""));
     } catch (e) {
       toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, isAdmin]);
 
   useEffect(() => {
     void load();
@@ -267,6 +288,92 @@ export function TeamPage() {
       await load();
     } catch (e) {
       toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
+    }
+  }
+
+  async function renameTeam() {
+    if (!team || pending) return;
+    const raw = await promptDialog({
+      title: tr("重命名团队"),
+      message: tr("输入新的团队名称："),
+      label: tr("团队名称"),
+      defaultValue: team.name,
+      confirmText: tr("保存"),
+    });
+    if (raw === null) return;
+    const name = raw.trim();
+    if (!name) {
+      toast(tr("请填写团队名称"), true);
+      return;
+    }
+    setPending("team:rename");
+    try {
+      await api("/api/team", { method: "PATCH", body: { name } });
+      toast(tr("团队已重命名"));
+      await load();
+    } catch (e) {
+      toast(tr("重命名失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
+    }
+  }
+
+  async function leaveOrDisbandTeam() {
+    if (!team || pending) return;
+    const disband = team.owner_id === user?.id || isAdmin;
+    const ok = await confirmDialog({
+      title: disband ? tr("解散团队") : tr("退出团队"),
+      message: disband
+        ? tr("解散团队「{name}」？所有成员将被移出，待处理邀请将失效。此操作不可恢复。", { name: team.name })
+        : tr("退出团队「{name}」？", { name: team.name }),
+      confirmText: disband ? tr("解散") : tr("退出"),
+      danger: true,
+    });
+    if (!ok) return;
+    setPending("team:leave");
+    try {
+      await api("/api/team", { method: "DELETE" });
+      toast(disband ? tr("团队已解散") : tr("已退出团队"));
+      await load();
+    } catch (e) {
+      toast(tr("操作失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
+    }
+  }
+
+  async function changeMemberRole(m: Member, role: string) {
+    if (pending || !role || role === m.role) return;
+    setPending("role:" + m.user_id);
+    try {
+      await api("/api/team/members/" + m.user_id, { method: "PATCH", body: { role } });
+      toast(tr("角色已更新"));
+      await load();
+    } catch (e) {
+      toast(tr("更新失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setPending("");
+    }
+  }
+
+  async function refundInvoice(inv: Invoice) {
+    if (pending) return;
+    const ok = await confirmDialog({
+      title: tr("发票退款"),
+      message: tr("对发票 {number} 执行退款？此操作不可恢复。", { number: inv.number }),
+      confirmText: tr("退款"),
+      danger: true,
+    });
+    if (!ok) return;
+    setPending("invoice:" + inv.id);
+    try {
+      await api("/api/billing/invoices/" + inv.id + "/refund", { method: "POST", body: {} });
+      toast(tr("退款已处理"));
+      await load();
+    } catch (e) {
+      toast(tr("退款失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setPending("");
     }
@@ -468,11 +575,83 @@ export function TeamPage() {
         )}
       </div>
 
+      <div className="panel" style={{ marginTop: 16 }}>
+        <div className="panel-head">
+          <h2>{tr("发票记录")}</h2>
+          <span className="muted">{tr("{n} 张", { n: fmtNum(invoices.length) })}</span>
+        </div>
+        {invoices.length ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{tr("发票号")}</th>
+                  <th>{tr("套餐")}</th>
+                  <th>{tr("金额")}</th>
+                  <th>{tr("状态")}</th>
+                  <th>{tr("创建时间")}</th>
+                  <th>{tr("操作")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invoices.map((inv) => (
+                  <tr key={inv.id}>
+                    <td className="mono">{inv.number}</td>
+                    <td>{inv.plan}</td>
+                    <td>{fmtUSD((inv.amount_cents || 0) / 100)}</td>
+                    <td>
+                      <span className={"badge " + (inv.status === "paid" ? "ok" : "")}>{inv.status}</span>
+                    </td>
+                    <td>{fmtTime(inv.created_at)}</td>
+                    <td className="nowrap">
+                      {isAdmin && inv.status === "paid" ? (
+                        <button
+                          type="button"
+                          className="btn danger sm"
+                          disabled={pending === "invoice:" + inv.id}
+                          onClick={() => void refundInvoice(inv)}
+                        >
+                          {pending === "invoice:" + inv.id ? tr("处理中…") : tr("退款")}
+                        </button>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="empty">{tr("暂无发票记录")}</div>
+        )}
+      </div>
+
       {team ? (
         <div className="panel" style={{ marginTop: 16 }}>
           <div className="panel-head">
             <h2>{tr("团队：{name}", { name: team.name })}</h2>
-            <span className="badge accent">{team.plan || "free"}</span>
+            <div className="nowrap">
+              <span className="badge accent">{team.plan || "free"}</span>{" "}
+              {team.owner_id === user?.id || isAdmin ? (
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  disabled={!!pending}
+                  onClick={() => void renameTeam()}
+                >
+                  {tr("重命名")}
+                </button>
+              ) : null}{" "}
+              <button
+                type="button"
+                className="btn danger sm"
+                disabled={!!pending}
+                onClick={() => void leaveOrDisbandTeam()}
+              >
+                {team.owner_id === user?.id || isAdmin ? tr("解散团队") : tr("退出团队")}
+              </button>
+            </div>
           </div>
           <p className="panel-sub">
             {tr("团队成员共享团队套餐的月度 Token 池；拥有者可添加/移除成员（受套餐席位上限约束）。")}</p>
@@ -519,7 +698,18 @@ export function TeamPage() {
                     <td>{m.email || ""}</td>
                     <td>{m.name || "—"}</td>
                     <td>
-                      <span className="badge">{m.role || "member"}</span>
+                      {m.role === "owner" ? (
+                        <span className="badge">{m.role}</span>
+                      ) : (
+                        <select
+                          value={m.role || "member"}
+                          disabled={pending === "role:" + m.user_id}
+                          onChange={(e) => void changeMemberRole(m, e.target.value)}
+                        >
+                          <option value="member">member</option>
+                          <option value="admin">admin</option>
+                        </select>
+                      )}
                     </td>
                     <td>
                       {m.role === "owner" ? (

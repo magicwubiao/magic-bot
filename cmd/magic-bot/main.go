@@ -494,6 +494,7 @@ func run() error {
 			Payment:       cfg.Billing.Payment,
 			SCIM:          cfg.SCIM,
 			SAML:          cfg.SSO.SAML,
+			Channels:      channelInfos(cfg),
 		})
 	}
 	if cfg.Gateway.Feishu.Enabled {
@@ -810,4 +811,18 @@ func approvalNotifyTarget(requester, platform, channelID string) string {
 		return target
 	}
 	return "operator"
+}
+
+// channelInfos summarizes the configured chat channels for the console status
+// page without exposing any credentials.
+func channelInfos(cfg *config.Config) []gateway.ChannelInfo {
+	g := cfg.Gateway
+	return []gateway.ChannelInfo{
+		{Name: "http", Kind: "builtin", Enabled: g.HTTP.Enabled, Bot: g.HTTP.Bot, Endpoint: g.HTTP.Listen, Detail: "内置 Web 控制台 / OpenAI 兼容 API"},
+		{Name: "telegram", Kind: "polling", Enabled: g.Telegram.Enabled, Bot: g.Telegram.Bot, Detail: "Telegram Bot 长轮询"},
+		{Name: "feishu", Kind: "webhook", Enabled: g.Feishu.Enabled, Bot: g.Feishu.Bot, Endpoint: "/webhook/feishu", Detail: "飞书事件订阅回调"},
+		{Name: "dingtalk", Kind: "webhook", Enabled: g.DingTalk.Enabled, Bot: g.DingTalk.Bot, Endpoint: "/webhook/dingtalk", Detail: "钉钉机器人回调"},
+		{Name: "slack", Kind: "webhook", Enabled: g.Slack.Enabled, Bot: g.Slack.Bot, Endpoint: "/webhook/slack", Detail: "Slack Events API 回调"},
+		{Name: "email", Kind: "email", Enabled: g.Email.Enabled, Detail: "IMAP 收件 / SMTP 发件"},
+	}
 }

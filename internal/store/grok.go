@@ -786,6 +786,33 @@ func (d *DB) UpdateTeam(ctx context.Context, t *Team) error {
 	return err
 }
 
+// DeleteTeam dissolves a team: pending invites and memberships are removed,
+// members are detached from the team and the team row is deleted.
+func (d *DB) DeleteTeam(ctx context.Context, teamID int64) error {
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM team_invites WHERE team_id = ?`, teamID); err != nil {
+		return fmt.Errorf("store: delete team invites: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ?`, teamID); err != nil {
+		return fmt.Errorf("store: delete team members: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET team_id = 0 WHERE team_id = ?`, teamID); err != nil {
+		return fmt.Errorf("store: detach team users: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM teams WHERE id = ?`, teamID)
+	if err != nil {
+		return fmt.Errorf("store: delete team: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
+
 // TeamUsageTokens sums token usage of team members since the given time.
 func (d *DB) TeamUsageTokens(ctx context.Context, teamID int64, since time.Time) (int64, error) {
 	var n int64

@@ -1,7 +1,7 @@
 import { t as tr } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
-import { api, errMsg } from "../api";
+import { api, errMsg, uploadForm } from "../api";
 import { useApp } from "../context";
 import { fmtBytes, fmtNum, fmtTime } from "../utils";
 import { confirmDialog } from "../components/Dialog";
@@ -254,12 +254,17 @@ export function KBPage() {
       toast(tr("文件超过 4 MiB 限制"), true);
       return;
     }
-    setUploadNote(tr("正在读取并上传 {name} …", { name: file.name }));
+    setUploadNote(tr("正在上传并解析 {name} …", { name: file.name }));
     try {
-      const text = await file.text();
-      await saveDoc(file.name, text);
+      const fd = new FormData();
+      fd.append("file", file, file.name);
+      await uploadForm("/api/kb/" + current.kb.id + "/documents", fd);
+      toast(tr("文档已入库"));
+      if (editingDoc !== null) cancelEditDoc();
+      await loadDetail(current.kb.id);
+      await loadList();
     } catch (e) {
-      toast(tr("读取文件失败：{error}", { error: errMsg(e) }), true);
+      toast(tr("上传失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setUploadNote("");
     }
@@ -498,10 +503,10 @@ export function KBPage() {
                 </button>
               ) : (
                 <label className="btn ghost" style={{ cursor: "pointer" }}>
-                  {tr("上传文本文件")}{" "}
+                  {tr("上传文件（文本 / PDF / Office）")}{" "}
                   <input
                     type="file"
-                    accept=".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,text/plain"
+                    accept=".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.pdf,.docx,.xlsx,.pptx,text/plain,application/pdf"
                     style={{ display: "none" }}
                     onChange={(e) => void onFile(e)}
                   />

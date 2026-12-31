@@ -2,6 +2,14 @@
 
 ## 0.5.1（未发布）— 能力补齐、安全加固与交互体验优化
 
+### 基础功能查漏补缺（第二轮）
+- **群聊隔离、历史与流式**：群聊会话按账号作用域隔离（`u<id>` / `k<keyid>` / `anon`），合并记录持久化到会话存储；新增 `POST /api/group/chat/stream`（SSE `delta` / `done` / `error`）、`GET /api/group/{id}`（历史）、`DELETE /api/group/{id}`（清空）；控制台群聊页重写为消息流界面，支持流式输出与停止生成
+- **会话管理**：`PATCH/PUT /api/sessions/{id}` 重命名会话（最长 120 字符）；`GET /api/sessions?q=` 按标题/ID 跨分页搜索；schema v7 为 `chat_sessions` 新增 `title` 列；对话页历史下拉改为搜索面板，支持逐条重命名、删除与加载更多
+- **个人资料与团队管理**：`PATCH/PUT /api/auth/me` 修改显示名称（账号安全页新增个人资料面板）；`PATCH /api/team` 改名、`DELETE /api/team` 解散/退出、`PATCH /api/team/members/{id}` 调整成员角色（owner 不可修改），团队页新增对应按钮与角色选择
+- **工作区与知识库上传**：新增 `POST /api/workspaces/{bot}/dirs` 新建目录与 `POST /api/workspaces/{bot}/rename` 重命名/移动；工作区页支持多文件上传、新建目录与重命名；知识库页改为 multipart 上传（文本 / PDF / Office 文档）
+- **审批 / 通知 / 发票 / 渠道**：审批列表支持 `status` 筛选与 `offset` 分页，页面支持展开完整参数；通知支持单条已读 `POST /api/notifications/{id}/read` 与单条删除 `DELETE /api/notifications/{id}`，铃铛面板不再打开即全部已读；团队页新增发票记录列表与管理员退款；新增 `GET /api/channels` 与「消息渠道」页面展示各渠道启用状态与回调地址（不暴露密钥）
+- 新增网关与底层测试：群聊隔离/历史/流式、会话重命名/搜索/分页、团队改名/角色/退出/解散、工作区目录/重命名、通知单条操作、渠道列表、个人资料修改，以及会话标题与搜索的 SQL/文件双后端测试
+
 ### 基础增删改查补齐（机器人 / 知识库 / 技能 / 例行任务 / 提醒 / API Key）
 - **机器人管理**：新增控制台「机器人」页面与 `POST /api/bots`（创建运行时机器人）、`PATCH /api/bots/{name}`（编辑显示名、系统提示词、模型、工具、技能、MCP、知识库、连接器并热重建）、`DELETE /api/bots/{name}`（删除动态机器人）；`GET /api/bots` 增加 `display_name` / `dynamic` 字段，`GET /api/bots/{name}` 返回动态机器人 `spec`；`config.json` 静态机器人只读并在界面标注。
 - **知识库**：`PATCH /api/kb/{id}` 修改名称与描述；`GET /api/kb/{id}/documents/{docId}` 读取文档内容；`PUT/PATCH /api/kb/{id}/documents/{docId}` 修改标题/正文并重新切片（配置向量模型时重新向量化）；前端知识库与文档均支持编辑。

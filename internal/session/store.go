@@ -29,9 +29,25 @@ type Message struct {
 // Conversation is the persisted state of one chat thread.
 type Conversation struct {
 	ID        string    `json:"id"`
+	Title     string    `json:"title,omitempty"`
 	Messages  []Message `json:"messages"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// DisplayTitle returns the user-assigned title when set, otherwise a short
+// label derived from the first user message.
+func (c *Conversation) DisplayTitle() string {
+	if c == nil {
+		return ""
+	}
+	if t := strings.TrimSpace(c.Title); t != "" {
+		return t
+	}
+	return firstUserTitle(c.Messages)
+}
+
+// ErrNotFound is returned when a conversation does not exist.
+var ErrNotFound = errors.New("session: not found")
 
 // Store is a conversation store. Exactly one backend is active: JSON files
 // (dir) or SQLite (db).
@@ -93,8 +109,8 @@ func (s *Store) Load(id string) (*Conversation, error) {
 }
 
 func (s *Store) loadSQL(id string) (*Conversation, error) {
-	var updated string
-	err := s.db.QueryRow(`SELECT updated_at FROM chat_sessions WHERE id = ?`, id).Scan(&updated)
+	var updated, title string
+	err := s.db.QueryRow(`SELECT updated_at, title FROM chat_sessions WHERE id = ?`, id).Scan(&updated, &title)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &Conversation{ID: id}, nil
 	}
@@ -106,7 +122,7 @@ func (s *Store) loadSQL(id string) (*Conversation, error) {
 		return nil, fmt.Errorf("session: load messages %q: %w", id, err)
 	}
 	defer rows.Close()
-	conv := &Conversation{ID: id, UpdatedAt: parseSQLTime(updated)}
+	conv := &Conversation{ID: id, Title: title, UpdatedAt: parseSQLTime(updated)}
 	for rows.Next() {
 		var m Message
 		var created string
@@ -387,7 +403,7 @@ func (s *Store) ListSummaries(prefix string, limit, offset int) ([]Summary, int,
 		}
 		out := make([]Summary, 0, end-offset)
 		for _, c := range convs[offset:end] {
-			out = append(out, Summary{ID: c.ID, UpdatedAt: c.UpdatedAt, Messages: len(c.Messages), Title: firstUserTitle(c.Messages)})
+			out = append(out, Summary{ID: c.ID, UpdatedAt: c.UpdatedAt, Messages: len(c.Messages), Title: c.DisplayTitle()})
 		}
 		return out, total, nil
 	}
@@ -398,7 +414,7 @@ func (s *Store) ListSummaries(prefix string, limit, offset int) ([]Summary, int,
 	if limit <= 0 {
 		rows, err := s.db.Query(
 			`SELECT s.id, s.updated_at, (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id),
-			        COALESCE((SELECT substr(m.content, 1, 240) FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1), '')
+			        COALESCE(NULLIF(s.title, ''), (SELECT substr(m.content, 1, 240) FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1), '')
 			 FROM chat_sessions s WHERE substr(s.id, 1, length(?)) = ?
 			 ORDER BY s.updated_at DESC, s.id LIMIT -1 OFFSET ?`, prefix, prefix, offset)
 		if err != nil {
@@ -408,7 +424,7 @@ func (s *Store) ListSummaries(prefix string, limit, offset int) ([]Summary, int,
 	}
 	rows, err := s.db.Query(
 		`SELECT s.id, s.updated_at, (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id),
-		        COALESCE((SELECT substr(m.content, 1, 240) FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1), '')
+		        COALESCE(NULLIF(s.title, ''), (SELECT substr(m.content, 1, 240) FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1), '')
 		 FROM chat_sessions s WHERE substr(s.id, 1, length(?)) = ?
 		 ORDER BY s.updated_at DESC, s.id LIMIT ? OFFSET ?`, prefix, prefix, limit, offset)
 	if err != nil {
@@ -434,6 +450,100 @@ func scanSummaries(rows *sql.Rows, total int) ([]Summary, int, error) {
 		return nil, 0, err
 	}
 	return out, total, nil
+}
+
+// SetTitle assigns a custom display title to an existing conversation. An
+// empty title reverts to the derived first-message label.
+func (s *Store) SetTitle(id, title string) error {
+	if id == "" {
+		return errors.New("session: id is required")
+	}
+	title = strings.TrimSpace(title)
+	if s.db != nil {
+		res, err := s.db.Exec(`UPDATE chat_sessions SET title = ? WHERE id = ?`, title, id)
+		if err != nil {
+			return fmt.Errorf("session: set title %q: %w", id, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := s.path(id)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("session: read %q: %w", id, err)
+	}
+	var conv Conversation
+	if err := json.Unmarshal(data, &conv); err != nil {
+		return fmt.Errorf("session: decode %q: %w", id, err)
+	}
+	conv.ID = id
+	conv.Title = title
+	raw, err := json.MarshalIndent(&conv, "", "  ")
+	if err != nil {
+		return fmt.Errorf("session: encode %q: %w", id, err)
+	}
+	return os.WriteFile(path, raw, 0o644)
+}
+
+// SearchSummaries is ListSummaries with a case-insensitive substring filter on
+// the conversation title (custom title or first user message).
+func (s *Store) SearchSummaries(prefix, query string, limit, offset int) ([]Summary, int, error) {
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return s.ListSummaries(prefix, limit, offset)
+	}
+	if s.db == nil {
+		all, _, err := s.ListSummaries(prefix, 0, 0)
+		if err != nil {
+			return nil, 0, err
+		}
+		matched := make([]Summary, 0, len(all))
+		for _, sm := range all {
+			if strings.Contains(strings.ToLower(sm.Title), query) || strings.Contains(strings.ToLower(sm.ID), query) {
+				matched = append(matched, sm)
+			}
+		}
+		total := len(matched)
+		if offset < 0 {
+			offset = 0
+		}
+		if offset > total {
+			offset = total
+		}
+		end := total
+		if limit > 0 && offset+limit < end {
+			end = offset + limit
+		}
+		return matched[offset:end], total, nil
+	}
+	var total int
+	if err := s.db.QueryRow(
+		`SELECT COUNT(*) FROM chat_sessions s WHERE substr(s.id, 1, length(?)) = ?
+		 AND (LOWER(s.id) LIKE ? OR LOWER(COALESCE(NULLIF(s.title, ''), (SELECT m.content FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1), '')) LIKE ?)`,
+		prefix, prefix, "%"+query+"%", "%"+query+"%").Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("session: search count: %w", err)
+	}
+	if limit <= 0 {
+		limit = -1
+	}
+	rows, err := s.db.Query(
+		`SELECT s.id, s.updated_at, (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id),
+		        COALESCE(NULLIF(s.title, ''), (SELECT substr(m.content, 1, 240) FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1), '')
+		 FROM chat_sessions s WHERE substr(s.id, 1, length(?)) = ?
+		 AND (LOWER(s.id) LIKE ? OR LOWER(COALESCE(NULLIF(s.title, ''), (SELECT m.content FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1), '')) LIKE ?)
+		 ORDER BY s.updated_at DESC, s.id LIMIT ? OFFSET ?`,
+		prefix, prefix, "%"+query+"%", "%"+query+"%", limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("session: search summaries: %w", err)
+	}
+	return scanSummaries(rows, total)
 }
 
 // Reset deletes the stored history for id. Deleting a missing conversation is

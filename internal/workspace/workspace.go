@@ -693,6 +693,52 @@ func (w *Workspace) List(rel string) ([]FileEntry, error) {
 	return out, nil
 }
 
+// Mkdir creates a directory (including parents) inside the workspace.
+func (w *Workspace) Mkdir(rel string) (string, error) {
+	if strings.TrimSpace(rel) == "" || strings.TrimSpace(rel) == "." || strings.TrimSpace(rel) == "/" {
+		return "", fmt.Errorf("path is required")
+	}
+	full, err := w.Resolve(rel)
+	if err != nil {
+		return "", err
+	}
+	if full == w.Root {
+		return "", fmt.Errorf("path is required")
+	}
+	if err := os.MkdirAll(full, 0o755); err != nil {
+		return "", err
+	}
+	return full, nil
+}
+
+// Rename moves or renames a file or directory inside the workspace.
+func (w *Workspace) Rename(from, to string) error {
+	if strings.TrimSpace(from) == "" || strings.TrimSpace(from) == "." || strings.TrimSpace(from) == "/" {
+		return fmt.Errorf("source path is required")
+	}
+	if strings.TrimSpace(to) == "" || strings.TrimSpace(to) == "." || strings.TrimSpace(to) == "/" {
+		return fmt.Errorf("target path is required")
+	}
+	src, err := w.Resolve(from)
+	if err != nil {
+		return err
+	}
+	dst, err := w.Resolve(to)
+	if err != nil {
+		return err
+	}
+	if src == w.Root || dst == w.Root {
+		return fmt.Errorf("refusing to rename workspace root")
+	}
+	if _, err := os.Lstat(src); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(src, dst)
+}
+
 // Delete removes a file or directory (with recursive) inside the workspace.
 // The workspace root itself can never be removed.
 func (w *Workspace) Delete(rel string, recursive bool) error {

@@ -1,6 +1,6 @@
 import { t as tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, ChangeEvent, KeyboardEvent } from "react";
+import type { FormEvent, ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   AlertCircle,
   ArrowDown,
@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   Languages,
   Mic,
+  Pencil,
   PenLine,
   RefreshCw,
   Sparkles,
@@ -24,7 +25,7 @@ import { copyText, fmtRelative, imageFileToDataURL, mediaErr } from "../utils";
 import { LogoMark } from "../components/Logo";
 import { Dropdown } from "../components/Dropdown";
 import { Markdown } from "../components/Markdown";
-import { confirmDialog } from "../components/Dialog";
+import { confirmDialog, promptDialog } from "../components/Dialog";
 
 interface ChatMsg {
   role: "user" | "assistant";
@@ -103,8 +104,14 @@ export function ChatPage() {
   const [transcribing, setTranscribing] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [histOpen, setHistOpen] = useState(false);
+  const [histQuery, setHistQuery] = useState("");
+  const [sessionTotal, setSessionTotal] = useState(0);
+  const [sessionsBusy, setSessionsBusy] = useState(false);
+  const [sessionTick, setSessionTick] = useState(0);
 
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const histRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const msgsRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -182,34 +189,67 @@ export function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toast]);
 
+  function mapSessionList(list: Array<{ id: string; title?: string; messages: number; updated_at: string }>): SessionEntry[] {
+    const uid = user ? user.id : 0;
+    const prefix = "http:u" + uid + ":";
+    return list.map((s) => {
+      let id = s.id || "";
+      if (uid > 0 && id.startsWith(prefix)) id = id.slice(prefix.length);
+      return { id, raw: s.id, title: s.title || "", messages: s.messages, updated_at: s.updated_at };
+    });
+  }
+
   useEffect(() => {
     let alive = true;
     if (!bot) {
       setSessions([]);
+      setSessionTotal(0);
       return;
     }
-    api<{ sessions?: Array<{ id: string; title?: string; messages: number; updated_at: string }> }>(
-      "/api/sessions?bot=" + encodeURIComponent(bot) + "&limit=30",
-    )
-      .then((data) => {
-        if (!alive) return;
-        const uid = user ? user.id : 0;
-        const prefix = "http:u" + uid + ":";
-        setSessions(
-          (data.sessions || []).map((s) => {
-            let id = s.id || "";
-            if (uid > 0 && id.startsWith(prefix)) id = id.slice(prefix.length);
-            return { id, raw: s.id, title: s.title || "", messages: s.messages, updated_at: s.updated_at };
-          }),
-        );
-      })
-      .catch(() => {
-        /* session list is best-effort */
-      });
+    const q = histQuery.trim();
+    const timer = window.setTimeout(
+      () => {
+        api<{ sessions?: Array<{ id: string; title?: string; messages: number; updated_at: string }>; total?: number }>(
+          "/api/sessions?bot=" +
+            encodeURIComponent(bot) +
+            "&limit=30&q=" +
+            encodeURIComponent(q),
+        )
+          .then((data) => {
+            if (!alive) return;
+            setSessions(mapSessionList(data.sessions || []));
+            setSessionTotal(typeof data.total === "number" ? data.total : (data.sessions || []).length);
+          })
+          .catch(() => {
+            /* session list is best-effort */
+          });
+      },
+      q ? 250 : 0,
+    );
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
-  }, [bot, user, busy]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot, user, busy, histQuery, sessionTick]);
+
+  useEffect(() => {
+    if (!histOpen) return;
+    const onPointerDown = (ev: MouseEvent | TouchEvent) => {
+      if (histRef.current && !histRef.current.contains(ev.target as Node)) setHistOpen(false);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setHistOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [histOpen]);
 
   useEffect(() => {
     return () => {
@@ -252,6 +292,77 @@ export function ChatPage() {
       toast(tr("加载会话失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setSessionLoading(false);
+    }
+  }
+
+  async function loadMoreSessions() {
+    if (!bot || sessionsBusy) return;
+    setSessionsBusy(true);
+    try {
+      const q = histQuery.trim();
+      const data = await api<{ sessions?: Array<{ id: string; title?: string; messages: number; updated_at: string }>; total?: number }>(
+        "/api/sessions?bot=" +
+          encodeURIComponent(bot) +
+          "&limit=30&offset=" +
+          sessions.length +
+          "&q=" +
+          encodeURIComponent(q),
+      );
+      const more = mapSessionList(data.sessions || []);
+      setSessions((prev) => {
+        const seen = new Set(prev.map((x) => x.raw));
+        return [...prev, ...more.filter((x) => !seen.has(x.raw))];
+      });
+      setSessionTotal(typeof data.total === "number" ? data.total : sessions.length + more.length);
+    } catch (e) {
+      toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setSessionsBusy(false);
+    }
+  }
+
+  async function renameSession(s: SessionEntry) {
+    const raw = await promptDialog({
+      title: tr("重命名会话"),
+      message: tr("输入新的会话标题（留空恢复默认标题）："),
+      label: tr("标题"),
+      defaultValue: s.title,
+      confirmText: tr("保存"),
+    });
+    if (raw === null) return;
+    try {
+      await api("/api/sessions/" + encodeURIComponent(s.raw) + "?bot=" + encodeURIComponent(bot), {
+        method: "PATCH",
+        body: { title: raw.trim() },
+      });
+      toast(tr("会话已重命名"));
+      setSessionTick((v) => v + 1);
+    } catch (e) {
+      toast(tr("重命名失败：{error}", { error: errMsg(e) }), true);
+    }
+  }
+
+  async function deleteSession(s: SessionEntry) {
+    const ok = await confirmDialog({
+      title: tr("删除会话"),
+      message: tr("删除会话「{title}」？此操作不可恢复。", { title: s.title || s.id }),
+      confirmText: tr("删除"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api("/api/sessions/" + encodeURIComponent(s.raw) + "?bot=" + encodeURIComponent(bot), {
+        method: "DELETE",
+      });
+      toast(tr("会话已删除"));
+      if (session === s.id) {
+        beginNewChat();
+        commitMessages(() => []);
+        setSession(chatCache.session);
+      }
+      setSessionTick((v) => v + 1);
+    } catch (e) {
+      toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
     }
   }
 
@@ -519,7 +630,7 @@ export function ChatPage() {
     send();
   }
 
-  function onKeyDown(ev: KeyboardEvent<HTMLTextAreaElement>) {
+  function onKeyDown(ev: ReactKeyboardEvent<HTMLTextAreaElement>) {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.nativeEvent.isComposing) {
       ev.preventDefault();
       send();
@@ -571,35 +682,101 @@ export function ChatPage() {
             }
           />
 
-          <Dropdown
-            className="history-dropdown"
-            triggerClassName="ghost-select"
-            title={tr("加载历史会话")}
-            ariaLabel={tr("加载历史会话")}
-            disabled={busy || sessionLoading}
-            value={session}
-            emptyText={tr("暂无历史会话")}
-            options={sessions.map((s) => {
-              const when = fmtRelative(s.updated_at);
-              const meta = [tr("{n} 条消息", { n: s.messages }), when].filter(Boolean).join(" · ");
-              return {
-                value: s.id,
-                label: s.title || tr("（空会话）"),
-                hint: s.title ? meta : (s.id ? s.id + " · " + meta : meta),
-              };
-            })}
-            onSelect={(id) => {
-              if (!id) return;
-              const entry = sessions.find((s) => s.id === id);
-              if (entry) void loadSession(entry.raw, entry.id);
-            }}
-            trigger={
-              <>
-                <span>{sessionLoading ? tr("加载中…") : tr("历史会话…")}</span>
-                <ChevronDown size={13} className="dropdown-caret" aria-hidden="true" />
-              </>
-            }
-          />
+          <div
+            className={"dropdown history-dropdown" + (histOpen ? " open" : "")}
+            ref={histRef}
+          >
+            <button
+              type="button"
+              className="dropdown-trigger ghost-select"
+              title={tr("加载历史会话")}
+              aria-label={tr("加载历史会话")}
+              aria-haspopup="listbox"
+              aria-expanded={histOpen}
+              disabled={busy || sessionLoading}
+              onClick={() => setHistOpen((v) => !v)}
+            >
+              <span>{sessionLoading ? tr("加载中…") : tr("历史会话…")}</span>
+              <ChevronDown size={13} className="dropdown-caret" aria-hidden="true" />
+            </button>
+            {histOpen ? (
+              <div className="dropdown-menu history-menu" role="listbox" aria-label={tr("加载历史会话")}>
+                <div className="history-search">
+                  <input
+                    value={histQuery}
+                    placeholder={tr("搜索会话标题…")}
+                    aria-label={tr("搜索会话标题…")}
+                    onChange={(e) => setHistQuery(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+                {sessions.length ? (
+                  sessions.map((s) => {
+                    const when = fmtRelative(s.updated_at);
+                    const meta = [tr("{n} 条消息", { n: s.messages }), when].filter(Boolean).join(" · ");
+                    return (
+                      <div key={s.raw} className={"history-row" + (s.id === session ? " active" : "")}>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={s.id === session}
+                          className={"dropdown-item" + (s.id === session ? " active" : "")}
+                          onClick={() => {
+                            setHistOpen(false);
+                            void loadSession(s.raw, s.id);
+                          }}
+                        >
+                          <span className="dropdown-item-text">
+                            <span className="dropdown-item-label">{s.title || tr("（空会话）")}</span>
+                            <span className="dropdown-item-hint">
+                              {s.title ? meta : s.id ? s.id + " · " + meta : meta}
+                            </span>
+                          </span>
+                          {s.id === session ? <Check size={13} aria-hidden="true" /> : null}
+                        </button>
+                        <button
+                          type="button"
+                          className="history-act"
+                          title={tr("重命名会话")}
+                          aria-label={tr("重命名会话")}
+                          onClick={() => void renameSession(s)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="history-act danger"
+                          title={tr("删除会话")}
+                          aria-label={tr("删除会话")}
+                          onClick={() => void deleteSession(s)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div className="dropdown-empty">{tr("暂无历史会话")}</div>
+                )}
+                {sessions.length < sessionTotal ? (
+                  <button
+                    type="button"
+                    className="dropdown-item history-more"
+                    disabled={sessionsBusy}
+                    onClick={() => void loadMoreSessions()}
+                  >
+                    <span className="dropdown-item-text">
+                      <span className="dropdown-item-label">
+                        {sessionsBusy
+                          ? tr("加载中…")
+                          : tr("加载更多（共 {n} 条）", { n: sessionTotal })}
+                      </span>
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
 
           <input
             id="chatSession"

@@ -30,6 +30,7 @@ type Hub struct {
 	subs      map[string]map[chan Notification]struct{}
 	recent    map[string][]Notification
 	readAt    map[string]time.Time
+	readIDs   map[string]map[string]bool
 	maxRecent int
 }
 
@@ -43,6 +44,7 @@ func NewHub(logger *slog.Logger) *Hub {
 		subs:      make(map[string]map[chan Notification]struct{}),
 		recent:    make(map[string][]Notification),
 		readAt:    make(map[string]time.Time),
+		readIDs:   make(map[string]map[string]bool),
 		maxRecent: 100,
 	}
 }
@@ -140,9 +142,10 @@ func (h *Hub) List(user string) ([]Notification, int) {
 	copy(out, src)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	readAt := h.readAt[user]
+	readSet := h.readIDs[user]
 	unread := 0
 	for _, n := range out {
-		if n.CreatedAt.After(readAt) {
+		if n.CreatedAt.After(readAt) && !readSet[n.ID] {
 			unread++
 		}
 	}
@@ -161,6 +164,67 @@ func (h *Hub) MarkRead(user string) {
 	h.mu.Lock()
 	h.readAt[user] = time.Now()
 	h.mu.Unlock()
+}
+
+// MarkReadID marks one notification as read for user. It reports whether the
+// notification exists in the user's inbox.
+func (h *Hub) MarkReadID(user, id string) bool {
+	if h == nil {
+		return false
+	}
+	user = strings.TrimSpace(user)
+	if user == "" {
+		user = "operator"
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	found := false
+	for _, n := range h.recent[user] {
+		if n.ID == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return false
+	}
+	if h.readIDs[user] == nil {
+		h.readIDs[user] = make(map[string]bool)
+	}
+	h.readIDs[user][id] = true
+	return true
+}
+
+// Delete removes one notification from the user's inbox.
+func (h *Hub) Delete(user, id string) bool {
+	if h == nil {
+		return false
+	}
+	user = strings.TrimSpace(user)
+	if user == "" {
+		user = "operator"
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	list := h.recent[user]
+	for i, n := range list {
+		if n.ID == id {
+			h.recent[user] = append(list[:i:i], list[i+1:]...)
+			if h.readIDs[user] != nil {
+				delete(h.readIDs[user], id)
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // TargetForHTTP extracts the hub target key from an http platform channel id

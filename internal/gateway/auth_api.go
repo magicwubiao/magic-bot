@@ -421,6 +421,10 @@ func (s *HTTPServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleMe(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPatch || r.Method == http.MethodPut {
+		s.handleProfileUpdate(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -457,6 +461,47 @@ func (s *HTTPServer) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 	resp["email_verification_required"] = s.opts.Mailer != nil
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleProfileUpdate lets a signed-in user change their own display name.
+func (s *HTTPServer) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
+	p := principalFrom(r)
+	if s.db == nil || p == nil || p.UserID <= 0 {
+		writeError(w, http.StatusBadRequest, "requires a user account")
+		return
+	}
+	var req struct {
+		Name *string `json:"name"`
+	}
+	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Name == nil {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	name := strings.TrimSpace(*req.Name)
+	if name == "" || len([]rune(name)) > 80 {
+		writeError(w, http.StatusBadRequest, "name must be 1-80 characters")
+		return
+	}
+	u, err := s.db.UserByID(r.Context(), p.UserID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "user not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	u.Name = name
+	if err := s.db.UpdateUser(r.Context(), u); err != nil {
+		s.log.Error("update profile failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	s.audit(r, p, "auth.profile.update", "user:"+u.Email, "name="+name)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": publicUser(u)})
 }
 
 // --- API keys --------------------------------------------------------------

@@ -19,6 +19,7 @@ import { RemindersPage } from "./pages/RemindersPage";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { MediaPage } from "./pages/MediaPage";
 import { ConnectorsPage } from "./pages/ConnectorsPage";
+import { ChannelsPage } from "./pages/ChannelsPage";
 import { TemplatesPage } from "./pages/TemplatesPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
 import { SecurityPage } from "./pages/SecurityPage";
@@ -252,6 +253,9 @@ export function App() {
       break;
     case "connectors":
       page = <ConnectorsPage />;
+      break;
+    case "channels":
+      page = <ChannelsPage />;
       break;
     case "templates":
       page = <TemplatesPage />;

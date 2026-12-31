@@ -20,23 +20,52 @@ export function ApprovalsPage() {
   const [list, setList] = useState<Approval[]>([]);
   const [loading, setLoading] = useState(true);
   const [resolving, setResolving] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const LIMIT = 50;
 
   const load = useCallback(async () => {
     try {
-      const data = await api<{ approvals?: Approval[] }>("/api/approvals?limit=100");
-      setList(data.approvals || []);
+      const q = new URLSearchParams({ limit: String(LIMIT), offset: "0" });
+      if (statusFilter) q.set("status", statusFilter);
+      const data = await api<{ approvals?: Approval[] }>("/api/approvals?" + q.toString());
+      const items = data.approvals || [];
+      setList(items);
+      setOffset(items.length);
+      setHasMore(items.length === LIMIT);
     } catch (e) {
       toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [statusFilter, toast]);
 
   useEffect(() => {
+    setLoading(true);
     void load();
     const timer = window.setInterval(() => void load(), 6000);
     return () => window.clearInterval(timer);
   }, [load]);
+
+  async function loadMore() {
+    if (!hasMore) return;
+    try {
+      const q = new URLSearchParams({ limit: String(LIMIT), offset: String(offset) });
+      if (statusFilter) q.set("status", statusFilter);
+      const data = await api<{ approvals?: Approval[] }>("/api/approvals?" + q.toString());
+      const items = data.approvals || [];
+      setList((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        return [...prev, ...items.filter((a) => !seen.has(a.id))];
+      });
+      setOffset((prev) => prev + items.length);
+      setHasMore(items.length === LIMIT);
+    } catch (e) {
+      toast(tr("加载失败：{error}", { error: errMsg(e) }), true);
+    }
+  }
 
   async function resolve(a: Approval, approve: boolean) {
     if (resolving) return;
@@ -59,8 +88,21 @@ export function ApprovalsPage() {
     <div className="panel">
       <div className="panel-head">
         <h2>{tr("人工审批")}</h2>
-        <button type="button" className="btn ghost sm" onClick={() => void load()}>
-          {tr("刷新")}</button>
+        <div className="nowrap">
+          <select
+            value={statusFilter}
+            aria-label={tr("按状态筛选")}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="">{tr("全部状态")}</option>
+            <option value="pending">{tr("待审批")}</option>
+            <option value="approved">{tr("已通过")}</option>
+            <option value="rejected">{tr("已拒绝")}</option>
+            <option value="expired">{tr("已过期")}</option>
+          </select>{" "}
+          <button type="button" className="btn ghost sm" onClick={() => void load()}>
+            {tr("刷新")}</button>
+        </div>
       </div>
       <p className="panel-sub">
         {tr("命中 ask_first 策略的高风险工具调用（如 shell_exec、workspace_delete、email_send）会暂停等待人工裁决；超时或拒绝则不会执行。列表每 6 秒自动刷新。")}</p>
@@ -91,7 +133,30 @@ export function ApprovalsPage() {
                     <td>
                       <span className="badge">{a.tool}</span>
                     </td>
-                    <td className="mono">{a.args || ""}</td>
+                    <td className="mono" style={{ maxWidth: 320 }}>
+                      {expanded === a.id ? (
+                        <>
+                          <pre style={{ whiteSpace: "pre-wrap", margin: 0, font: "inherit" }}>{a.args || ""}</pre>
+                          <button type="button" className="link-btn" onClick={() => setExpanded(null)}>
+                            {tr("收起")}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span style={{ display: "inline-block", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}>
+                            {a.args || ""}
+                          </span>
+                          {a.args && a.args.length > 40 ? (
+                            <>
+                              {" "}
+                              <button type="button" className="link-btn" onClick={() => setExpanded(a.id)}>
+                                {tr("展开")}
+                              </button>
+                            </>
+                          ) : null}
+                        </>
+                      )}
+                    </td>
                     <td>
                       <span className={"badge " + badge}>{st}</span>
                     </td>
@@ -131,6 +196,13 @@ export function ApprovalsPage() {
       ) : (
         <div className="empty">{tr("暂无审批请求")}</div>
       )}
+      {hasMore ? (
+        <div style={{ marginTop: 12, textAlign: "center" }}>
+          <button type="button" className="btn ghost" onClick={() => void loadMore()}>
+            {tr("加载更多")}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

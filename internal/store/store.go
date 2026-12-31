@@ -32,7 +32,7 @@ type DB struct {
 	now  func() time.Time
 }
 
-const schemaVersion = 6
+const schemaVersion = 7
 
 var migrationsV1 = []string{
 	`CREATE TABLE users (
@@ -263,6 +263,12 @@ var migrationsV4 = []string{
 	) WHERE team_id = 0 AND EXISTS (SELECT 1 FROM team_members m WHERE m.user_id = users.id)`,
 }
 
+// migrationsV7 adds a user-editable title to chat sessions so conversations
+// can be renamed in the console without changing their first message.
+var migrationsV7 = []string{
+	`ALTER TABLE chat_sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''`,
+}
+
 // Open opens (creating if needed) the SQLite database at path and applies
 // schema migrations.
 func Open(path string) (*DB, error) {
@@ -376,7 +382,10 @@ func (d *DB) migrate(ctx context.Context) error {
 	if err := apply(5, migrationsV5); err != nil {
 		return err
 	}
-	return apply(6, migrationsV6)
+	if err := apply(6, migrationsV6); err != nil {
+		return err
+	}
+	return apply(7, migrationsV7)
 }
 
 // Close closes the database.

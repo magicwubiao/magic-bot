@@ -135,6 +135,10 @@ func (s *HTTPServer) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case tail == "" || tail == "files":
 		s.handleWorkspaceRoot(w, r, ws)
+	case tail == "dirs":
+		s.handleWorkspaceMkdir(w, r, ws)
+	case tail == "rename":
+		s.handleWorkspaceRename(w, r, ws)
 	case strings.HasPrefix(tail, "files/"):
 		rel := strings.TrimPrefix(tail, "files/")
 		s.handleWorkspacePath(w, r, ws, rel)
@@ -356,6 +360,70 @@ func (s *HTTPServer) handleWorkspacePath(w http.ResponseWriter, r *http.Request,
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+// handleWorkspaceMkdir creates a directory: POST /api/workspaces/{bot}/dirs.
+func (s *HTTPServer) handleWorkspaceMkdir(w http.ResponseWriter, r *http.Request, ws *workspace.Workspace) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		Path string `json:"path"`
+	}
+	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	rel := strings.Trim(strings.TrimSpace(req.Path), "/")
+	if !validWorkspaceRel(rel) || reservedWorkspacePath(rel) {
+		writeError(w, http.StatusBadRequest, "invalid path")
+		return
+	}
+	if _, err := ws.Mkdir(rel); err != nil {
+		if strings.Contains(err.Error(), "escapes workspace") {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to create directory")
+		return
+	}
+	s.audit(r, principalFrom(r), "workspace.mkdir", "workspace:"+rel, "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": rel})
+}
+
+// handleWorkspaceRename moves or renames a file/directory:
+// POST /api/workspaces/{bot}/rename {from, to}.
+func (s *HTTPServer) handleWorkspaceRename(w http.ResponseWriter, r *http.Request, ws *workspace.Workspace) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}
+	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	from := strings.Trim(strings.TrimSpace(req.From), "/")
+	to := strings.Trim(strings.TrimSpace(req.To), "/")
+	if !validWorkspaceRel(from) || !validWorkspaceRel(to) || reservedWorkspacePath(from) || reservedWorkspacePath(to) {
+		writeError(w, http.StatusBadRequest, "invalid path")
+		return
+	}
+	if err := ws.Rename(from, to); err != nil {
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			writeError(w, http.StatusNotFound, "source path not found")
+		case strings.Contains(err.Error(), "escapes workspace"):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusBadRequest, "failed to rename: "+err.Error())
+		}
+		return
+	}
+	s.audit(r, principalFrom(r), "workspace.rename", "workspace:"+from, "to="+to)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "from": from, "to": to})
 }
 
 func (s *HTTPServer) saveWorkspaceFile(w http.ResponseWriter, r *http.Request, ws *workspace.Workspace, rel string, data []byte, appendMode bool) {

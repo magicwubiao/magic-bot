@@ -1,6 +1,6 @@
 import { t as tr } from "../i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell } from "lucide-react";
+import { Bell, Check, Trash2 } from "lucide-react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtRelative, fmtTime } from "../utils";
@@ -19,6 +19,7 @@ export function NotificationBell() {
   const [items, setItems] = useState<Notification[]>([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState("");
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(async () => {
@@ -82,16 +83,51 @@ export function NotificationBell() {
     };
   }, [open]);
 
-  async function toggle() {
-    const next = !open;
-    setOpen(next);
-    if (next && unread > 0) {
+  function toggle() {
+    setOpen((v) => !v);
+  }
+
+  async function markAllRead() {
+    if (busy || unread === 0) return;
+    setBusy("all");
+    try {
+      await api("/api/notifications/read", { method: "POST", body: {} });
       setUnread(0);
-      try {
-        await api("/api/notifications/read", { method: "POST", body: {} });
-      } catch (e) {
-        toast(tr("标记已读失败：{error}", { error: errMsg(e) }), true);
-      }
+      await load();
+    } catch (e) {
+      toast(tr("标记已读失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function markOneRead(n: Notification) {
+    if (busy) return;
+    setBusy("r:" + n.id);
+    try {
+      await api("/api/notifications/" + encodeURIComponent(n.id) + "/read", {
+        method: "POST",
+        body: {},
+      });
+      await load();
+    } catch (e) {
+      toast(tr("标记已读失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function removeOne(n: Notification) {
+    if (busy) return;
+    setBusy("d:" + n.id);
+    try {
+      await api("/api/notifications/" + encodeURIComponent(n.id), { method: "DELETE" });
+      setItems((prev) => prev.filter((x) => x.id !== n.id));
+      await load();
+    } catch (e) {
+      toast(tr("删除通知失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setBusy("");
     }
   }
 
@@ -109,7 +145,7 @@ export function NotificationBell() {
         aria-label={unread > 0 ? tr("通知，{unread} 条未读", { unread: unread }) : tr("通知")}
         aria-haspopup="true"
         aria-expanded={open}
-        onClick={() => void toggle()}
+        onClick={toggle}
       >
         <Bell size={16} />
         {unread > 0 ? <span className="notif-dot">{unread > 99 ? "99+" : unread}</span> : null}
@@ -118,7 +154,17 @@ export function NotificationBell() {
         <div className="notif-panel" role="menu" aria-label={tr("通知列表")}>
           <div className="notif-head">
             <strong>{tr("通知")}</strong>
-            <span className="muted">{items.length ? tr("{n} 条", { n: items.length }) : ""}</span>
+            <div className="nowrap">
+              <span className="muted">{items.length ? tr("{n} 条", { n: items.length }) : ""}</span>{" "}
+              <button
+                type="button"
+                className="link-btn"
+                disabled={busy === "all" || unread === 0}
+                onClick={() => void markAllRead()}
+              >
+                {tr("全部已读")}
+              </button>
+            </div>
           </div>
           {items.length === 0 ? (
             <div className="notif-empty">{tr("暂无通知")}</div>
@@ -128,19 +174,42 @@ export function NotificationBell() {
                 .slice()
                 .reverse()
                 .map((n) => (
-                  <button
-                    key={n.id}
-                    type="button"
-                    className="notif-item"
-                    role="menuitem"
-                    onClick={() => openItem(n)}
-                  >
-                    <div className="notif-title">{n.title}</div>
-                    {n.body ? <div className="notif-body">{n.body}</div> : null}
-                    <div className="notif-time" title={fmtTime(n.created_at)}>
-                      {fmtRelative(n.created_at) || new Date(n.created_at).toLocaleString()}
+                  <div key={n.id} className="notif-row">
+                    <button
+                      type="button"
+                      className="notif-item"
+                      role="menuitem"
+                      onClick={() => openItem(n)}
+                    >
+                      <div className="notif-title">{n.title}</div>
+                      {n.body ? <div className="notif-body">{n.body}</div> : null}
+                      <div className="notif-time" title={fmtTime(n.created_at)}>
+                        {fmtRelative(n.created_at) || new Date(n.created_at).toLocaleString()}
+                      </div>
+                    </button>
+                    <div className="notif-actions">
+                      <button
+                        type="button"
+                        className="history-act"
+                        title={tr("标记已读")}
+                        aria-label={tr("标记已读")}
+                        disabled={busy === "r:" + n.id}
+                        onClick={() => void markOneRead(n)}
+                      >
+                        <Check size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="history-act danger"
+                        title={tr("删除通知")}
+                        aria-label={tr("删除通知")}
+                        disabled={busy === "d:" + n.id}
+                        onClick={() => void removeOne(n)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 ))}
             </div>
           )}

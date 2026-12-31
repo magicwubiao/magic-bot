@@ -32,6 +32,7 @@ import (
 	"github.com/magicwubiao/magic-bot/internal/ratelimit"
 	"github.com/magicwubiao/magic-bot/internal/routine"
 	"github.com/magicwubiao/magic-bot/internal/schedule"
+	"github.com/magicwubiao/magic-bot/internal/session"
 	"github.com/magicwubiao/magic-bot/internal/skill"
 	"github.com/magicwubiao/magic-bot/internal/sso"
 	"github.com/magicwubiao/magic-bot/internal/store"
@@ -117,6 +118,18 @@ type HTTPServerOptions struct {
 	SCIM config.SCIMConfig
 	// SAML configures SAML 2.0 SP login (optional).
 	SAML config.SAMLConfig
+	// Channels describes the configured chat channels shown in the console.
+	Channels []ChannelInfo
+}
+
+// ChannelInfo describes one configured chat channel for the status API.
+type ChannelInfo struct {
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Enabled  bool   `json:"enabled"`
+	Bot      string `json:"bot,omitempty"`
+	Endpoint string `json:"endpoint,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 // HTTPServer exposes the chat API, management endpoints and the web UI.
@@ -217,6 +230,8 @@ func NewHTTPServer(handler Handler, opts HTTPServerOptions) *HTTPServer {
 	mux.HandleFunc("/api/notifications", s.auth(s.handleNotifications))
 	mux.HandleFunc("/api/notifications/stream", s.auth(s.handleNotificationsStream))
 	mux.HandleFunc("/api/notifications/read", s.auth(s.handleNotificationsRead))
+	mux.HandleFunc("/api/notifications/", s.auth(s.handleNotificationItem))
+	mux.HandleFunc("/api/channels", s.auth(s.handleChannels))
 	mux.HandleFunc("/api/reminders", s.auth(s.handleReminders))
 	mux.HandleFunc("/api/reminders/", s.auth(s.handleReminderByID))
 	// SCIM 2.0 provisioning (bearer token auth handled in handlers).
@@ -599,6 +614,23 @@ func (s *HTTPServer) handleUI(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// handleChannels lists the configured chat channels (read-only; secrets are
+// never exposed). Configuration lives in config.json.
+func (s *HTTPServer) handleChannels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	out := make([]ChannelInfo, 0, len(s.opts.Channels))
+	for _, c := range s.opts.Channels {
+		if strings.HasPrefix(c.Endpoint, "/") {
+			c.Endpoint = s.publicBase(r) + c.Endpoint
+		}
+		out = append(out, c)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channels": out})
+}
+
 func (s *HTTPServer) handleBots(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -868,6 +900,18 @@ type SessionPager interface {
 	ListSessionsPage(botName, prefix string, limit, offset int) ([]SessionSummary, int, error)
 }
 
+// SessionSearcher is optionally implemented by handlers that can filter
+// sessions by title text across the whole history (not just one page).
+type SessionSearcher interface {
+	SearchSessionsPage(botName, prefix, query string, limit, offset int) ([]SessionSummary, int, error)
+}
+
+// SessionRenamer is optionally implemented by handlers that can rename a
+// stored conversation.
+type SessionRenamer interface {
+	SetSessionTitle(botName, sessionID, title string) error
+}
+
 func (s *HTTPServer) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -905,8 +949,25 @@ func (s *HTTPServer) handleSessions(w http.ResponseWriter, r *http.Request) {
 		filterPrefix = prefix
 	}
 	bot := strings.TrimSpace(q.Get("bot"))
+	search := strings.TrimSpace(q.Get("q"))
 	page := []SessionSummary{}
 	total := 0
+	if search != "" {
+		if ss, ok := s.handler.(SessionSearcher); ok {
+			list, n, err := ss.SearchSessionsPage(bot, filterPrefix, search, limit, offset)
+			if err != nil {
+				msg, status := userFacingError(err)
+				s.log.Error("search sessions failed", "err", err)
+				writeError(w, status, msg)
+				return
+			}
+			if list == nil {
+				list = []SessionSummary{}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"sessions": list, "total": n, "limit": limit, "offset": offset})
+			return
+		}
+	}
 	if sp, ok := s.handler.(SessionPager); ok {
 		list, n, err := sp.ListSessionsPage(bot, filterPrefix, limit, offset)
 		if err != nil {
@@ -990,6 +1051,34 @@ func (s *HTTPServer) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, detail)
+	case http.MethodPatch, http.MethodPut:
+		ren, ok := s.handler.(SessionRenamer)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "session renaming is not available")
+			return
+		}
+		var req struct {
+			Title string `json:"title"`
+		}
+		if !s.decodeJSON(w, r, &req) {
+			return
+		}
+		title := strings.TrimSpace(req.Title)
+		if len([]rune(title)) > 120 {
+			writeError(w, http.StatusBadRequest, "title is too long (max 120 characters)")
+			return
+		}
+		if err := ren.SetSessionTitle(bot, id, title); err != nil {
+			if errors.Is(err, session.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "session not found")
+				return
+			}
+			msg, status := userFacingError(err)
+			s.log.Error("rename session failed", "session", id, "err", err)
+			writeError(w, status, msg)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "title": title})
 	case http.MethodDelete:
 		if err := s.handler.Reset(r.Context(), bot, id); err != nil {
 			msg, status := userFacingError(err)

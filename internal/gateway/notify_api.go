@@ -53,6 +53,48 @@ func (s *HTTPServer) handleNotificationsRead(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// handleNotificationItem serves DELETE /api/notifications/{id} (remove one)
+// and POST /api/notifications/{id}/read (mark one read).
+func (s *HTTPServer) handleNotificationItem(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Notifications == nil {
+		writeError(w, http.StatusNotImplemented, "notifications are not enabled")
+		return
+	}
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/notifications/"), "/")
+	parts := strings.Split(rest, "/")
+	id := parts[0]
+	if id == "" {
+		writeError(w, http.StatusNotFound, "notification not found")
+		return
+	}
+	target := notificationTarget(principalFrom(r))
+	if len(parts) == 2 && parts[1] == "read" {
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if !s.opts.Notifications.MarkReadID(target, id) {
+			writeError(w, http.StatusNotFound, "notification not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+		return
+	}
+	if len(parts) != 1 {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if r.Method != http.MethodDelete {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !s.opts.Notifications.Delete(target, id) {
+		writeError(w, http.StatusNotFound, "notification not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+}
+
 func (s *HTTPServer) handleNotificationsStream(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")

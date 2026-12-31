@@ -205,16 +205,18 @@ MCP Server 启动失败只记录日志，不影响主进程启动；stdio 子进
 |---|---|---|
 | POST | `/api/chat` / `/api/chat/stream` | `{"session_id","text","bot?","images":[...]}`；流式接口为 SSE（`delta` / `done` / `error`） |
 | POST | `/api/reset` | 清空会话 `{"session_id","bot?"}` |
-| POST | `/api/group/chat` | 多 Bot 群聊 `{"group_id?","bots":[...],"message"}`（最多 8 个） |
+| POST | `/api/group/chat` / `/api/group/chat/stream` | 多 Bot 群聊 `{"group_id?","bots":[...],"message"}`（最多 8 个）；流式接口为 SSE（`delta` / `done` / `error`） |
+| GET/DELETE | `/api/group/{groupID}` | 读取 / 清空当前账号在该群的历史记录（按账号隔离） |
 | GET | `/api/bots`、`/api/bots/{name}` | Bot 列表 / 单个 Bot 信息；`DELETE /api/bots/{name}` 卸载动态 Bot |
-| GET/DELETE | `/api/sessions`、`/api/sessions/{id}` | 分页会话摘要、会话详情与删除（按用户隔离，管理员可用 `all=1` 查看全部） |
+| GET | `/api/sessions?q=&limit=&offset=&bot=` | 分页会话摘要，`q` 按标题/ID 搜索（按用户隔离，管理员可用 `all=1` 查看全部） |
+| GET/PATCH/DELETE | `/api/sessions/{id}` | 会话详情 / 重命名（`{"title"}`，≤120 字符）/ 删除 |
 
 ### 账号、Key 与计费
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/auth/register` · `/login` · `/logout` | 注册（首个账户为管理员）、登录（支持 `totp`）、登出 |
-| GET/POST | `/api/auth/me`、`/api/auth/providers`、`/api/auth/oidc/start` · `/callback` | 当前身份 / 登录方式 / OIDC 登录 |
+| GET/PATCH | `/api/auth/me`、`/api/auth/providers`、`/api/auth/oidc/start` · `/callback` | 当前身份（`PATCH` 修改显示名称）/ 登录方式 / OIDC 登录 |
 | POST | `/api/auth/change-password` · `/forgot-password` · `/reset-password` | 修改密码、找回与重置密码（需配置 SMTP） |
 | POST | `/api/auth/verify-email` · `/resend-verification` | 邮箱验证与重发 |
 | GET/DELETE/POST | `/api/auth/sessions`、`/api/auth/sessions/{id|others}`、`/api/auth/logout-all` | 登录会话管理与撤销 |
@@ -238,15 +240,16 @@ MCP Server 启动失败只记录日志，不影响主进程启动；stdio 子进
 | GET/POST/PATCH/DELETE | `/api/routines`、`/api/routines/{id}`、`/api/routines/{id}/run|runs|pause|resume` | 例行任务、立即执行、执行记录、暂停恢复 |
 | POST | `/api/events/{event}?idem=` | 触发事件型例行任务（支持通配符） |
 | GET/POST | `/api/approvals`、`/api/approvals/{id}`、`/api/approvals/{id}/resolve` | 人工审批列表、详情与裁决（仅请求者或管理员） |
-| GET | `/api/notifications`、`/api/notifications/stream`；POST `/api/notifications/read` | 站内通知列表/未读数、SSE 实时推送、标记已读（按当前用户隔离） |
+| GET | `/api/notifications`、`/api/notifications/stream`；POST `/api/notifications/read`、`/api/notifications/{id}/read`；DELETE `/api/notifications/{id}` | 站内通知列表/未读数、SSE 实时推送、全部或单条标记已读、删除单条（按当前用户隔离） |
 | GET/POST | `/api/reminders`、`DELETE /api/reminders/{id}` | 提醒列表/新建/取消（仅本人或管理员） |
 | GET | `/api/auth/saml/metadata`、`/api/auth/saml/start`、`POST /api/auth/saml/acs` | SAML SP 元数据、登录发起（302 到 IdP）、断言消费 |
 | GET/POST/PUT/PATCH/DELETE | `/scim/v2/ServiceProviderConfig`、`/scim/v2/Users`、`/scim/v2/Users/{id}`、`/scim/v2/Groups` | SCIM 2.0 用户供给（Bearer Token 或 `X-API-Key`），删除为软禁用 |
 | GET/POST/DELETE | `/api/oauth/providers`、`/api/oauth/accounts`、`/api/oauth/{provider}/start` · `/callback` | OAuth 连接器 |
 | POST | `/api/media/transcribe` · `/speech` · `/image` · `/parse` | 语音转写、语音合成、图片生成、文档解析 |
 | GET/POST/PATCH/PUT/DELETE | `/api/templates`、`/api/templates/{id}`、`/api/templates/{id}/install` | 模板市场（搜索/分类/排序、公开或私有） |
-| GET/POST/PATCH/DELETE | `/api/team`、`/api/team/members`、`/api/team/invites`、`/api/team/invites/accept` | 团队、成员与邀请（7 天有效） |
-| GET/PUT/POST/DELETE | `/api/workspaces`、`/api/workspaces/{bot}/files`、`/api/workspaces/{bot}/files/{path}` | 工作区文件列表/读取/写入/删除（单文件 2 MiB，隐藏 `.browser`） |
+| GET/POST/PATCH/DELETE | `/api/team`、`/api/team/members`、`/api/team/members/{id}`、`/api/team/invites`、`/api/team/invites/accept` | 团队、成员与邀请（7 天有效）；`PATCH` 改名、`DELETE` 解散/退出、`PATCH` 成员调整角色 |
+| GET/PUT/POST/DELETE | `/api/workspaces`、`/api/workspaces/{bot}/files`、`/api/workspaces/{bot}/files/{path}`、`/api/workspaces/{bot}/dirs`、`/api/workspaces/{bot}/rename` | 工作区文件列表/读取/写入/删除、新建目录与重命名/移动（单文件 2 MiB，隐藏 `.browser`） |
+| GET | `/api/channels` | 已配置消息渠道列表（启用状态、类型、绑定 Bot、回调地址，不暴露密钥） |
 | GET | `/healthz`、`/readyz`、`/metrics`、`/api/stats` | 健康检查、Prometheus 指标（管理员）与运行统计 |
 
 ### OpenAI 兼容网关

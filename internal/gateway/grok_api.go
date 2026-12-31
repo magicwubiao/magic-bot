@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -49,6 +50,14 @@ type GroupChatter interface {
 	GroupReply(ctx context.Context, groupID string, bots []string, text string) (string, error)
 }
 
+// GroupChatSession is optionally implemented by handlers that support scoped
+// group transcripts (per-account isolation), streaming and history.
+type GroupChatSession interface {
+	GroupReplyStream(ctx context.Context, scope, groupID string, bots []string, text string, onDelta func(string)) (string, error)
+	GroupHistory(scope, groupID string) ([]SessionMessage, error)
+	ResetGroup(ctx context.Context, scope, groupID string) error
+}
+
 type oauthState struct {
 	Provider string
 	UserID   int64
@@ -70,6 +79,8 @@ func (s *HTTPServer) registerGrokRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/oauth/accounts/", s.auth(s.handleOAuthAccountByID))
 	mux.HandleFunc("/api/oauth/", s.auth(s.handleOAuthFlow))
 	mux.HandleFunc("/api/group/chat", s.auth(s.handleGroupChat))
+	mux.HandleFunc("/api/group/chat/stream", s.auth(s.handleGroupChatStream))
+	mux.HandleFunc("/api/group/", s.auth(s.handleGroupHistory))
 	mux.HandleFunc("/api/media/", s.auth(s.handleMedia))
 	mux.HandleFunc("/api/billing/plans", s.auth(s.handleBillingPlans))
 	mux.HandleFunc("/api/billing/subscription", s.auth(s.handleSubscription))
@@ -170,15 +181,26 @@ func (s *HTTPServer) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	}
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	fetchLimit := limit + offset
+	if fetchLimit > 200 {
+		fetchLimit = 200
+	}
 	p := principalFrom(r)
 	var (
 		list []store.Approval
 		err  error
 	)
 	if p != nil && (p.IsAdmin() || p.Source == "static" || p.Source == "anonymous") {
-		list, err = s.opts.Approvals.List(r.Context(), status, limit)
+		list, err = s.opts.Approvals.List(r.Context(), status, fetchLimit)
 	} else if req := approvalRequesterFor(p); req != "" {
-		list, err = s.opts.Approvals.ListFor(r.Context(), req, status, limit)
+		list, err = s.opts.Approvals.ListFor(r.Context(), req, status, fetchLimit)
 	} else {
 		list, err = []store.Approval{}, nil
 	}
@@ -186,7 +208,17 @@ func (s *HTTPServer) handleApprovals(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list approvals")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"approvals": list})
+	if offset > 0 {
+		if offset >= len(list) {
+			list = []store.Approval{}
+		} else {
+			list = list[offset:]
+		}
+	}
+	if len(list) > limit {
+		list = list[:limit]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"approvals": list, "limit": limit, "offset": offset})
 }
 
 func (s *HTTPServer) handleApprovalByID(w http.ResponseWriter, r *http.Request) {
@@ -905,31 +937,36 @@ func (s *HTTPServer) handleOAuthFlow(w http.ResponseWriter, r *http.Request) {
 
 // --- Group chat -------------------------------------------------------------
 
-func (s *HTTPServer) handleGroupChat(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
+// groupScope derives a conversation namespace from the caller so two accounts
+// reusing the same group id never share context or history.
+func groupScope(p *Principal) string {
+	if p != nil {
+		if p.UserID > 0 {
+			return "u" + strconv.FormatInt(p.UserID, 10)
+		}
+		if p.KeyID > 0 {
+			return "k" + strconv.FormatInt(p.KeyID, 10)
+		}
 	}
-	gc, ok := s.handler.(GroupChatter)
-	if !ok {
-		writeError(w, http.StatusNotImplemented, "group chat is not supported by this handler")
-		return
-	}
-	var req struct {
-		GroupID string   `json:"group_id"`
-		Bots    []string `json:"bots"`
-		Message string   `json:"message"`
-	}
-	if !s.decodeJSON(w, r, &req) {
-		return
-	}
+	return "anon"
+}
+
+type groupChatRequest struct {
+	GroupID string   `json:"group_id"`
+	Bots    []string `json:"bots"`
+	Message string   `json:"message"`
+}
+
+// validateGroupChat performs the shared validation, quota check and turn
+// context setup for group chat requests.
+func (s *HTTPServer) validateGroupChat(w http.ResponseWriter, r *http.Request, req *groupChatRequest) (context.Context, bool) {
 	if strings.TrimSpace(req.Message) == "" {
 		writeError(w, http.StatusBadRequest, "message is required")
-		return
+		return nil, false
 	}
 	if len(req.Bots) > 8 {
 		writeError(w, http.StatusBadRequest, "too many bots (max 8)")
-		return
+		return nil, false
 	}
 	checkBots := req.Bots
 	if len(checkBots) == 0 {
@@ -942,34 +979,152 @@ func (s *HTTPServer) handleGroupChat(w http.ResponseWriter, r *http.Request) {
 		}
 		if !s.botAllowed(r, name) {
 			writeError(w, http.StatusForbidden, "not allowed to use this bot")
-			return
+			return nil, false
 		}
 	}
 	p := principalFrom(r)
 	if err := s.checkQuota(r.Context(), p); err != nil {
 		msg, status := userFacingError(err)
 		writeError(w, status, msg)
-		return
+		return nil, false
 	}
 	if req.GroupID == "" {
 		req.GroupID = "default"
 	}
 	turn := tool.Turn{
 		BotName: s.resolveBotName(""), Platform: "http",
-		ChannelID: req.GroupID, ConvID: "group:" + req.GroupID,
+		ChannelID: req.GroupID, ConvID: "group:" + groupScope(p) + ":" + req.GroupID,
 		AccountUserID: p.UserID, APIKeyID: p.KeyID, RequestID: r.Header.Get("X-Request-Id"),
 	}
 	if p != nil && p.UserID > 0 {
 		turn.UserID = strconv.FormatInt(p.UserID, 10)
 	}
-	ctx := tool.WithTurn(r.Context(), turn)
-	reply, err := gc.GroupReply(ctx, req.GroupID, req.Bots, strings.TrimSpace(req.Message))
+	return tool.WithTurn(r.Context(), turn), true
+}
+
+func (s *HTTPServer) handleGroupChat(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	gc, ok := s.handler.(GroupChatter)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "group chat is not supported by this handler")
+		return
+	}
+	var req groupChatRequest
+	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	ctx, ok := s.validateGroupChat(w, r, &req)
+	if !ok {
+		return
+	}
+	p := principalFrom(r)
+	var (
+		reply string
+		err   error
+	)
+	if gs, ok := s.handler.(GroupChatSession); ok {
+		reply, err = gs.GroupReplyStream(ctx, groupScope(p), req.GroupID, req.Bots, strings.TrimSpace(req.Message), nil)
+	} else {
+		reply, err = gc.GroupReply(ctx, req.GroupID, req.Bots, strings.TrimSpace(req.Message))
+	}
 	if err != nil {
 		msg, status := userFacingError(err)
 		writeError(w, status, msg)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reply": reply})
+}
+
+func (s *HTTPServer) handleGroupChatStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	gs, ok := s.handler.(GroupChatSession)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "group chat streaming is not supported by this handler")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported by server")
+		return
+	}
+	var req groupChatRequest
+	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	ctx, ok := s.validateGroupChat(w, r, &req)
+	if !ok {
+		return
+	}
+	p := principalFrom(r)
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	writeSSE := func(v any) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return
+		}
+		fmt.Fprintf(w, "data: %s\n\n", b)
+		flusher.Flush()
+	}
+	reply, err := gs.GroupReplyStream(ctx, groupScope(p), req.GroupID, req.Bots, strings.TrimSpace(req.Message), func(delta string) {
+		writeSSE(map[string]string{"delta": delta})
+	})
+	if err != nil {
+		msg, _ := userFacingError(err)
+		s.log.Error("group chat stream failed", "group", req.GroupID, "err", err)
+		writeSSE(map[string]string{"error": msg})
+		return
+	}
+	writeSSE(map[string]any{"done": true, "reply": reply})
+}
+
+// handleGroupHistory serves GET (transcript) and DELETE (clear) for
+// /api/group/{groupID}.
+func (s *HTTPServer) handleGroupHistory(w http.ResponseWriter, r *http.Request) {
+	gs, ok := s.handler.(GroupChatSession)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "group history is not supported by this handler")
+		return
+	}
+	groupID := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/group/"), "/")
+	if groupID == "" || strings.Contains(groupID, "/") {
+		writeError(w, http.StatusNotFound, "group not found")
+		return
+	}
+	p := principalFrom(r)
+	scope := groupScope(p)
+	switch r.Method {
+	case http.MethodGet:
+		msgs, err := gs.GroupHistory(scope, groupID)
+		if err != nil {
+			msg, status := userFacingError(err)
+			writeError(w, status, msg)
+			return
+		}
+		if msgs == nil {
+			msgs = []SessionMessage{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"group_id": groupID, "messages": msgs})
+	case http.MethodDelete:
+		if err := gs.ResetGroup(r.Context(), scope, groupID); err != nil {
+			msg, status := userFacingError(err)
+			writeError(w, status, msg)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
 }
 
 // --- Media ------------------------------------------------------------------
@@ -1447,6 +1602,71 @@ func (s *HTTPServer) handleTeam(w http.ResponseWriter, r *http.Request) {
 		}
 		s.audit(r, p, "team.create", "team:"+strconv.FormatInt(created.ID, 10), name)
 		writeJSON(w, http.StatusCreated, map[string]any{"team": created})
+	case http.MethodPatch, http.MethodPut:
+		if p.UserID == 0 {
+			writeError(w, http.StatusBadRequest, "requires a user account")
+			return
+		}
+		team, err := s.db.TeamOfUser(r.Context(), p.UserID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "you are not in a team")
+			return
+		}
+		if team.OwnerID != p.UserID && !p.IsAdmin() {
+			writeError(w, http.StatusForbidden, "team owner required")
+			return
+		}
+		var req struct {
+			Name *string `json:"name"`
+		}
+		if !s.decodeJSON(w, r, &req) {
+			return
+		}
+		if req.Name == nil {
+			writeError(w, http.StatusBadRequest, "name is required")
+			return
+		}
+		name := strings.TrimSpace(*req.Name)
+		if name == "" || len([]rune(name)) > 80 {
+			writeError(w, http.StatusBadRequest, "name must be 1-80 characters")
+			return
+		}
+		team.Name = name
+		if err := s.db.UpdateTeam(r.Context(), team); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update team")
+			return
+		}
+		s.audit(r, p, "team.update", "team:"+strconv.FormatInt(team.ID, 10), name)
+		writeJSON(w, http.StatusOK, map[string]any{"team": team})
+	case http.MethodDelete:
+		if p.UserID == 0 {
+			writeError(w, http.StatusBadRequest, "requires a user account")
+			return
+		}
+		team, err := s.db.TeamOfUser(r.Context(), p.UserID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "you are not in a team")
+			return
+		}
+		if team.OwnerID == p.UserID || p.IsAdmin() {
+			if err := s.db.DeleteTeam(r.Context(), team.ID); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					writeError(w, http.StatusNotFound, "team not found")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "failed to disband team")
+				return
+			}
+			s.audit(r, p, "team.disband", "team:"+strconv.FormatInt(team.ID, 10), team.Name)
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "disbanded": true})
+			return
+		}
+		if err := s.db.RemoveTeamMember(r.Context(), team.ID, p.UserID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to leave team")
+			return
+		}
+		s.audit(r, p, "team.leave", "team:"+strconv.FormatInt(team.ID, 10), "")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "disbanded": false})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
@@ -1511,7 +1731,7 @@ func (s *HTTPServer) handleTeamMemberByID(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotImplemented, "store is not enabled")
 		return
 	}
-	if r.Method != http.MethodDelete {
+	if r.Method != http.MethodDelete && r.Method != http.MethodPatch && r.Method != http.MethodPut {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
@@ -1531,7 +1751,39 @@ func (s *HTTPServer) handleTeamMemberByID(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if uid == team.OwnerID {
-		writeError(w, http.StatusConflict, "the team owner cannot be removed")
+		writeError(w, http.StatusConflict, "the team owner cannot be removed or changed")
+		return
+	}
+	if r.Method == http.MethodPatch || r.Method == http.MethodPut {
+		var req struct {
+			Role string `json:"role"`
+		}
+		if !s.decodeJSON(w, r, &req) {
+			return
+		}
+		role := strings.ToLower(strings.TrimSpace(req.Role))
+		if role != "member" && role != "admin" {
+			writeError(w, http.StatusBadRequest, "role must be member or admin")
+			return
+		}
+		members, _ := s.db.TeamMembers(r.Context(), team.ID)
+		found := false
+		for _, m := range members {
+			if m.UserID == uid {
+				found = true
+				break
+			}
+		}
+		if !found {
+			writeError(w, http.StatusNotFound, "team member not found")
+			return
+		}
+		if err := s.db.SetTeamMemberRole(r.Context(), team.ID, uid, role); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update member role")
+			return
+		}
+		s.audit(r, p, "team.member.role", "team:"+strconv.FormatInt(team.ID, 10), "user="+strconv.FormatInt(uid, 10)+" role="+role)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user_id": uid, "role": role})
 		return
 	}
 	if err := s.db.RemoveTeamMember(r.Context(), team.ID, uid); err != nil {

@@ -310,6 +310,41 @@ func (m *Manager) ListSessionsPage(botName, prefix string, limit, offset int) ([
 	return out, total, nil
 }
 
+// SearchSessionsPage implements gateway.SessionSearcher: like
+// ListSessionsPage but keeps only sessions whose title (or id) matches query.
+func (m *Manager) SearchSessionsPage(botName, prefix, query string, limit, offset int) ([]gateway.SessionSummary, int, error) {
+	b, err := m.resolve(botName)
+	if err != nil {
+		return nil, 0, err
+	}
+	fullPrefix := b.Name() + "|" + prefix
+	summaries, total, err := b.sessions.SearchSummaries(fullPrefix, query, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	strip := b.Name() + "|"
+	out := make([]gateway.SessionSummary, 0, len(summaries))
+	for _, c := range summaries {
+		out = append(out, gateway.SessionSummary{
+			ID:        strings.TrimPrefix(c.ID, strip),
+			Title:     c.Title,
+			UpdatedAt: c.UpdatedAt,
+			Messages:  c.Messages,
+		})
+	}
+	return out, total, nil
+}
+
+// SetSessionTitle implements gateway.SessionRenamer: it renames a stored
+// conversation (empty title reverts to the derived first-message label).
+func (m *Manager) SetSessionTitle(botName, sessionID, title string) error {
+	b, err := m.resolve(botName)
+	if err != nil {
+		return err
+	}
+	return b.sessions.SetTitle(sessionKey(b.Name(), sessionID), title)
+}
+
 // GetSession implements gateway.SessionReader.
 func (m *Manager) GetSession(botName, sessionID string) (*gateway.SessionDetail, error) {
 	b, err := m.resolve(botName)
@@ -323,6 +358,7 @@ func (m *Manager) GetSession(botName, sessionID string) (*gateway.SessionDetail,
 	detail := &gateway.SessionDetail{
 		SessionSummary: gateway.SessionSummary{
 			ID:        sessionID,
+			Title:     conv.DisplayTitle(),
 			UpdatedAt: conv.UpdatedAt,
 			Messages:  len(conv.Messages),
 		},

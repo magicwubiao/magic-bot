@@ -1,5 +1,5 @@
 import { t as tr } from "../i18n";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errMsg } from "../api";
 import { useApp } from "../context";
 import { fmtBytes, fmtTime } from "../utils";
@@ -47,6 +47,8 @@ export function WorkspacePage() {
   const [content, setContent] = useState("");
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const uploadRef = useRef<HTMLInputElement | null>(null);
 
   const loadDir = useCallback(
     async (b: string, dir: string) => {
@@ -139,6 +141,83 @@ export function WorkspacePage() {
     setEditingPath(full);
     setIsNew(true);
     setContent("");
+  }
+
+  async function uploadFiles(files: FileList | null) {
+    if (!files || !files.length || uploading) return;
+    const list = Array.from(files);
+    setUploading(true);
+    try {
+      for (const f of list) {
+        const rel = path ? path + "/" + f.name : f.name;
+        const res = await fetch(
+          "/api/workspaces/" + encodeURIComponent(bot) + "/files?path=" + encodeURIComponent(rel),
+          { method: "POST", credentials: "same-origin", body: f },
+        );
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          throw new Error((data && (data.error || data.message)) || "HTTP " + res.status);
+        }
+      }
+      toast(tr("已上传 {n} 个文件", { n: list.length }));
+      await loadDir(bot, path);
+    } catch (e) {
+      toast(tr("上传失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setUploading(false);
+      if (uploadRef.current) uploadRef.current.value = "";
+    }
+  }
+
+  async function newDir() {
+    const rel = await promptDialog({
+      title: tr("新建目录"),
+      message: tr("目录名（可含子目录，例如 notes/2026）："),
+      label: tr("目录路径"),
+      defaultValue: "",
+      placeholder: "notes",
+      confirmText: tr("新建"),
+      required: true,
+    });
+    if (rel === null) return;
+    const trimmed = rel.trim().replace(/^\/+|\/+$/g, "");
+    if (!trimmed) return;
+    const full = path ? path + "/" + trimmed : trimmed;
+    try {
+      await api("/api/workspaces/" + encodeURIComponent(bot) + "/dirs", {
+        method: "POST",
+        body: { path: full },
+      });
+      toast(tr("目录已创建"));
+      await loadDir(bot, path);
+    } catch (e) {
+      toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
+    }
+  }
+
+  async function renameEntry(e: Entry) {
+    const raw = await promptDialog({
+      title: tr("重命名"),
+      message: tr("输入新的路径（可移动到其他目录）："),
+      label: tr("路径"),
+      defaultValue: e.path,
+      confirmText: tr("保存"),
+      required: true,
+    });
+    if (raw === null) return;
+    const to = raw.trim().replace(/^\/+|\/+$/g, "");
+    if (!to || to === e.path) return;
+    try {
+      await api("/api/workspaces/" + encodeURIComponent(bot) + "/rename", {
+        method: "POST",
+        body: { from: e.path, to },
+      });
+      toast(tr("已重命名"));
+      if (editingPath === e.path) setEditingPath(to);
+      await loadDir(bot, path);
+    } catch (err) {
+      toast(tr("重命名失败：{error}", { error: errMsg(err) }), true);
+    }
   }
 
   async function save() {
@@ -251,6 +330,18 @@ export function WorkspacePage() {
                 {tr("上级目录")}</button>
               <button type="button" className="btn ghost" disabled={busy} onClick={() => void loadDir(bot, path)}>
                 {tr("刷新")}</button>
+              <button type="button" className="btn ghost" onClick={() => void newDir()}>
+                {tr("新建目录")}</button>
+              <button type="button" className="btn ghost" disabled={uploading} onClick={() => uploadRef.current?.click()}>
+                {uploading ? tr("上传中…") : tr("上传文件")}
+              </button>
+              <input
+                ref={uploadRef}
+                type="file"
+                multiple
+                style={{ display: "none" }}
+                onChange={(e) => void uploadFiles(e.target.files)}
+              />
               <button type="button" className="btn" onClick={() => void startNew()}>
                 {tr("新建文件")}</button>
             </div>
@@ -290,6 +381,13 @@ export function WorkspacePage() {
                             <button type="button" className="btn ghost sm" onClick={() => download(e)}>
                               {tr("下载")}</button>
                           ) : null}{" "}
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            disabled={!!removing}
+                            onClick={() => void renameEntry(e)}
+                          >
+                            {tr("重命名")}</button>{" "}
                           <button
                             type="button"
                             className="btn danger sm"

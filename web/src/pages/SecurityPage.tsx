@@ -41,6 +41,9 @@ export function SecurityPage() {
   const [inviteToken, setInviteToken] = useState("");
   const [accepting, setAccepting] = useState(false);
 
+  const [profileName, setProfileName] = useState(user?.name || "");
+  const [profileBusy, setProfileBusy] = useState(false);
+
   const loadSessions = useCallback(async () => {
     try {
       const data = await api<{ sessions?: AuthSession[] }>("/api/auth/sessions");
@@ -66,6 +69,28 @@ export function SecurityPage() {
     void loadSessions();
     void loadTwoFactor();
   }, [loadSessions, loadTwoFactor]);
+
+  useEffect(() => {
+    setProfileName(user?.name || "");
+  }, [user?.name]);
+
+  async function saveProfile() {
+    const nm = profileName.trim();
+    if (!nm) {
+      toast(tr("请填写显示名称"), true);
+      return;
+    }
+    setProfileBusy(true);
+    try {
+      await api("/api/auth/me", { method: "PATCH", body: { name: nm } });
+      toast(tr("个人资料已更新"));
+      await refreshMe();
+    } catch (e) {
+      toast(tr("保存失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setProfileBusy(false);
+    }
+  }
 
   useEffect(() => {
     const hash = window.location.hash || "";
@@ -269,6 +294,32 @@ export function SecurityPage() {
           <p className="panel-sub">{tr("你的邮箱尚未验证，请查收验证邮件或重新发送。")}</p>
           <button type="button" className="btn" onClick={() => void resendVerification()}>
             {tr("重新发送验证邮件")}</button>
+        </div>
+      ) : null}
+
+      {user && user.id ? (
+        <div className="panel" style={{ marginBottom: 16 }}>
+          <div className="panel-head">
+            <h2>{tr("个人资料")}</h2>
+          </div>
+          <p className="panel-sub">{tr("修改登录后显示的名称。")}</p>
+          <div className="inline-form">
+            <div className="field">
+              <label>{tr("邮箱")}</label>
+              <input value={user.email || ""} disabled />
+            </div>
+            <div className="field">
+              <label>{tr("显示名称")}</label>
+              <input
+                value={profileName}
+                maxLength={80}
+                onChange={(e) => setProfileName(e.target.value)}
+              />
+            </div>
+            <button type="button" className="btn" disabled={profileBusy} onClick={() => void saveProfile()}>
+              {profileBusy ? tr("保存中…") : tr("保存修改")}
+            </button>
+          </div>
         </div>
       ) : null}
 
