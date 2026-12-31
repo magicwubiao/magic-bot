@@ -321,6 +321,28 @@ export function AdminPage() {
                         className="btn ghost sm"
                         disabled={busyUser === u.id}
                         onClick={async () => {
+                          const raw = await promptDialog({
+                            title: tr("修改名称"),
+                            message: tr("输入新的显示名称："),
+                            label: tr("名称"),
+                            defaultValue: u.name || "",
+                            confirmText: tr("保存"),
+                          });
+                          if (raw === null) return;
+                          const nm = raw.trim();
+                          if (!nm || nm.length > 80) {
+                            toast(tr("名称不能为空且不超过 80 个字符"), true);
+                            return;
+                          }
+                          void patchUser(u.id, { name: nm });
+                        }}
+                      >
+                        {tr("改名")}</button>{" "}
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        disabled={busyUser === u.id}
+                        onClick={async () => {
                           const pw = await promptDialog({
                             title: tr("重置用户密码"),
                             message: tr("输入新密码（至少 8 位）："),

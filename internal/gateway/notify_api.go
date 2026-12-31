@@ -167,7 +167,7 @@ func (s *HTTPServer) handleReminderByID(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotImplemented, "reminders are not enabled")
 		return
 	}
-	if r.Method != http.MethodDelete {
+	if r.Method != http.MethodDelete && r.Method != http.MethodPatch && r.Method != http.MethodPut {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
@@ -178,17 +178,57 @@ func (s *HTTPServer) handleReminderByID(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p := principalFrom(r)
+	var target *schedule.Job
 	for _, j := range s.opts.Scheduler.ListAll() {
-		if j.ID != id {
-			continue
+		if j.ID == id {
+			jj := j
+			target = &jj
+			break
 		}
-		if !reminderOwned(p, j) {
-			writeError(w, http.StatusForbidden, "not allowed to manage this reminder")
-			return
-		}
+	}
+	if target == nil {
+		writeError(w, http.StatusNotFound, "reminder not found")
+		return
+	}
+	if !reminderOwned(p, *target) {
+		writeError(w, http.StatusForbidden, "not allowed to manage this reminder")
+		return
+	}
+	if r.Method == http.MethodDelete {
 		s.opts.Scheduler.CancelAny(id)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
-	writeError(w, http.StatusNotFound, "reminder not found")
+	var req struct {
+		Text string `json:"text"`
+		When string `json:"when"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	text := strings.TrimSpace(req.Text)
+	if text == "" {
+		text = target.Text
+	}
+	var due time.Time
+	if strings.TrimSpace(req.When) != "" {
+		now := time.Now()
+		parsed, err := schedule.ParseWhen(req.When, now)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if !parsed.After(now) {
+			writeError(w, http.StatusBadRequest, "time must be in the future")
+			return
+		}
+		due = parsed
+	}
+	job, ok := s.opts.Scheduler.Update(id, text, due)
+	if !ok {
+		writeError(w, http.StatusNotFound, "reminder not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"reminder": job})
 }

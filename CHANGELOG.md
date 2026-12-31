@@ -2,6 +2,14 @@
 
 ## 0.5.1（未发布）— 能力补齐、安全加固与交互体验优化
 
+### 基础增删改查补齐（机器人 / 知识库 / 技能 / 例行任务 / 提醒 / API Key）
+- **机器人管理**：新增控制台「机器人」页面与 `POST /api/bots`（创建运行时机器人）、`PATCH /api/bots/{name}`（编辑显示名、系统提示词、模型、工具、技能、MCP、知识库、连接器并热重建）、`DELETE /api/bots/{name}`（删除动态机器人）；`GET /api/bots` 增加 `display_name` / `dynamic` 字段，`GET /api/bots/{name}` 返回动态机器人 `spec`；`config.json` 静态机器人只读并在界面标注。
+- **知识库**：`PATCH /api/kb/{id}` 修改名称与描述；`GET /api/kb/{id}/documents/{docId}` 读取文档内容；`PUT/PATCH /api/kb/{id}/documents/{docId}` 修改标题/正文并重新切片（配置向量模型时重新向量化）；前端知识库与文档均支持编辑。
+- **技能**：`PATCH /api/skills/{id}` 支持改名（重名返回 409），前端新增编辑表单。
+- **例行任务 / 提醒 / API Key**：前端例行任务支持编辑（复用已有 `PATCH /api/routines/{id}`）；`PATCH /api/reminders/{id}` 修改内容与时间；`PATCH /api/keys/{id}` 修改名称、RPM 与月度 Token 上限。
+- **系统管理**：管理员可修改用户显示名称。
+- 新增 `internal/gateway/crud_api_test.go` 覆盖以上接口。
+
 ### 普通用户自助注册开关
 - 管理员可在控制台「用户管理」开启/关闭普通用户自助注册（`GET`/`PATCH /api/admin/settings`，持久化到 schema v6 `app_settings` 表，覆盖 `allow_registration` 配置默认值，无需重启）；开启后登录页显示「注册新账户」入口，新注册账户角色为 `user` 并纳入审计日志。
 

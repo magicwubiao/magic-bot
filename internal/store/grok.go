@@ -182,9 +182,12 @@ func (d *DB) UpdateSkill(ctx context.Context, s *Skill) error {
 		enabled = 1
 	}
 	res, err := d.ExecContext(ctx,
-		`UPDATE skills SET description = ?, content = ?, enabled = ?, updated_at = ? WHERE id = ?`,
-		s.Description, s.Content, enabled, formatTime(s.UpdatedAt), s.ID)
+		`UPDATE skills SET name = COALESCE(NULLIF(?, ''), name), description = ?, content = ?, enabled = ?, updated_at = ? WHERE id = ?`,
+		s.Name, s.Description, s.Content, enabled, formatTime(s.UpdatedAt), s.ID)
 	if err != nil {
+		if isUniqueErr(err) {
+			return ErrConflict
+		}
 		return fmt.Errorf("store: update skill: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {

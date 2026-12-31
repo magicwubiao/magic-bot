@@ -11,6 +11,7 @@ import { AuthPage } from "./pages/AuthPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ChatPage, resetChatCache } from "./pages/ChatPage";
 import { GroupPage } from "./pages/GroupPage";
+import { BotsPage } from "./pages/BotsPage";
 import { KBPage } from "./pages/KBPage";
 import { SkillsPage } from "./pages/SkillsPage";
 import { RoutinesPage } from "./pages/RoutinesPage";
@@ -227,6 +228,9 @@ export function App() {
       break;
     case "group":
       page = <GroupPage />;
+      break;
+    case "bots":
+      page = <BotsPage />;
       break;
     case "kb":
       page = <KBPage />;

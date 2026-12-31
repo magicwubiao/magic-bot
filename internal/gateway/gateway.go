@@ -47,11 +47,15 @@ type Inbound struct {
 
 // BotInfo describes a registered bot for the management API.
 type BotInfo struct {
-	Name    string   `json:"name"`
-	Model   string   `json:"model"`
-	Tools   []string `json:"tools"`
-	Default bool     `json:"default"`
-	OwnerID int64    `json:"owner_id,omitempty"`
+	Name        string   `json:"name"`
+	DisplayName string   `json:"display_name,omitempty"`
+	Model       string   `json:"model"`
+	Tools       []string `json:"tools"`
+	Default     bool     `json:"default"`
+	OwnerID     int64    `json:"owner_id,omitempty"`
+	// Dynamic is true for bots created at runtime (template install or
+	// POST /api/bots) and therefore editable/deletable from the console.
+	Dynamic bool `json:"dynamic,omitempty"`
 }
 
 // SessionSummary describes one stored conversation for the management API.

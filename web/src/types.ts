@@ -22,10 +22,12 @@ export interface Me {
 
 export interface BotInfo {
   name: string;
+  display_name?: string;
   model?: string;
   tools?: string[];
   default?: boolean;
   owner_id?: number;
+  dynamic?: boolean;
 }
 
 export interface SsoInfo {

@@ -34,6 +34,7 @@ type Manager struct {
 	providers   map[string]ProviderInfo
 	defaultBot  string
 	provisioner BotProvisionerFunc
+	updater     BotUpdaterFunc
 	usageSink   UsageSink
 }
 
@@ -266,11 +267,12 @@ func (m *Manager) ListBots() []gateway.BotInfo {
 	for _, name := range names {
 		b := m.bots[name]
 		out = append(out, gateway.BotInfo{
-			Name:    b.Name(),
-			Model:   b.Model(),
-			Tools:   b.Tools(),
-			Default: b.Name() == m.defaultBot,
-			OwnerID: m.owners[name],
+			Name:        b.Name(),
+			DisplayName: b.DisplayName(),
+			Model:       b.Model(),
+			Tools:       b.Tools(),
+			Default:     b.Name() == m.defaultBot,
+			OwnerID:     m.owners[name],
 		})
 	}
 	return out

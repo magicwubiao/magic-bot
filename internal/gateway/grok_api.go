@@ -342,12 +342,21 @@ func (s *HTTPServer) handleSkillByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
+			Name        *string `json:"name"`
 			Description *string `json:"description"`
 			Content     *string `json:"content"`
 			Enabled     *bool   `json:"enabled"`
 		}
 		if !s.decodeJSON(w, r, &req) {
 			return
+		}
+		if req.Name != nil {
+			name := strings.TrimSpace(*req.Name)
+			if name == "" || len([]rune(name)) > 80 {
+				writeError(w, http.StatusBadRequest, "name must be 1-80 characters")
+				return
+			}
+			target.Name = name
 		}
 		if req.Description != nil {
 			target.Description = strings.TrimSpace(*req.Description)
@@ -359,6 +368,10 @@ func (s *HTTPServer) handleSkillByID(w http.ResponseWriter, r *http.Request) {
 			target.Enabled = *req.Enabled
 		}
 		if err := s.db.UpdateSkill(r.Context(), target); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				writeError(w, http.StatusConflict, "a skill with this name already exists")
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "failed to update skill")
 			return
 		}

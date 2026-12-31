@@ -600,27 +600,104 @@ func (s *HTTPServer) handleUI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleBots(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	var bots []BotInfo
-	if bl, ok := s.handler.(BotLister); ok {
-		bots = bl.ListBots()
-	}
-	// Hide private dynamic bots from other accounts; admins/operators see all.
-	p := principalFrom(r)
-	visible := make([]BotInfo, 0, len(bots))
-	for _, b := range bots {
-		if s.botVisibleTo(p, b) {
+	switch r.Method {
+	case http.MethodGet:
+		var bots []BotInfo
+		if bl, ok := s.handler.(BotLister); ok {
+			bots = bl.ListBots()
+		}
+		// Hide private dynamic bots from other accounts; admins/operators see all.
+		p := principalFrom(r)
+		dyn := s.dynamicBotNames(r.Context())
+		visible := make([]BotInfo, 0, len(bots))
+		for _, b := range bots {
+			if !s.botVisibleTo(p, b) {
+				continue
+			}
+			if dyn[b.Name] {
+				b.Dynamic = true
+			}
 			visible = append(visible, b)
 		}
+		if visible == nil {
+			visible = []BotInfo{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"bots": visible, "default_bot": s.handler.DefaultBot()})
+	case http.MethodPost:
+		if s.db == nil {
+			writeError(w, http.StatusNotImplemented, "store is not enabled")
+			return
+		}
+		prov, ok := s.handler.(BotProvisioner)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "runtime bot provisioning is not available")
+			return
+		}
+		p := principalFrom(r)
+		var req BotSpec
+		if !s.decodeJSON(w, r, &req) {
+			return
+		}
+		req.Name = strings.TrimSpace(req.Name)
+		if req.Name == "" {
+			writeError(w, http.StatusBadRequest, "name is required")
+			return
+		}
+		if err := s.checkQuota(r.Context(), p); err != nil {
+			msg, status := userFacingError(err)
+			writeError(w, status, msg)
+			return
+		}
+		if p != nil && p.UserID > 0 && !isOperator(p) {
+			if list, err := s.db.ListDynamicBots(r.Context()); err == nil {
+				owned := 0
+				for _, d := range list {
+					if d.OwnerID == p.UserID {
+						owned++
+					}
+				}
+				if owned >= maxDynamicBotsPerUser {
+					writeError(w, http.StatusForbidden, "dynamic bot limit reached")
+					return
+				}
+			}
+		}
+		req.OwnerID = ownerIDOf(p)
+		name, err := prov.ProvisionBot(r.Context(), req)
+		if err != nil {
+			s.log.Warn("create bot failed", "bot", req.Name, "err", err)
+			msg := err.Error()
+			switch {
+			case strings.Contains(msg, "already exists"):
+				writeError(w, http.StatusConflict, "a bot with this name already exists")
+			case strings.Contains(msg, "invalid bot name"):
+				writeError(w, http.StatusBadRequest, "invalid bot name (use lowercase letters, digits and dashes)")
+			default:
+				writeError(w, http.StatusInternalServerError, "failed to create bot")
+			}
+			return
+		}
+		s.audit(r, p, "bot.create", "bot:"+name, "")
+		writeJSON(w, http.StatusCreated, map[string]any{"bot": name})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
-	bots = visible
-	if bots == nil {
-		bots = []BotInfo{}
+}
+
+// dynamicBotNames returns the set of runtime-provisioned bot names.
+func (s *HTTPServer) dynamicBotNames(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	if s.db == nil {
+		return out
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"bots": bots, "default_bot": s.handler.DefaultBot()})
+	list, err := s.db.ListDynamicBots(ctx)
+	if err != nil {
+		return out
+	}
+	for _, d := range list {
+		out[d.Name] = true
+	}
+	return out
 }
 
 // BotRemover is optionally implemented by handlers that can unregister a bot
@@ -629,8 +706,14 @@ type BotRemover interface {
 	Remove(name string) bool
 }
 
-// handleBotByName returns one bot's metadata (GET) or uninstalls a dynamically
-// provisioned bot (DELETE).
+// BotUpdater is optionally implemented by handlers that can rebuild a runtime
+// bot from an updated spec (the bot manager qualifies).
+type BotUpdater interface {
+	UpdateBot(ctx context.Context, spec BotSpec) (string, error)
+}
+
+// handleBotByName serves one bot: GET metadata (+spec for dynamic bots),
+// PATCH/PUT updates a dynamic bot's spec, DELETE uninstalls it.
 func (s *HTTPServer) handleBotByName(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/bots/"), "/")
 	if rest == "" || strings.Contains(rest, "/") {
@@ -638,46 +721,127 @@ func (s *HTTPServer) handleBotByName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFrom(r)
+	var (
+		info    BotInfo
+		hasInfo bool
+	)
+	if bl, isLister := s.handler.(BotLister); isLister {
+		for _, item := range bl.ListBots() {
+			if item.Name == rest {
+				info, hasInfo = item, true
+				break
+			}
+		}
+	} else {
+		info, hasInfo = BotInfo{Name: rest}, true
+	}
+	var dyn *store.DynamicBot
+	if s.db != nil {
+		if d, err := s.db.DynamicBotByName(r.Context(), rest); err == nil {
+			dyn = d
+			info.Dynamic = true
+		}
+	}
 	switch r.Method {
 	case http.MethodGet:
-		var (
-			b  BotInfo
-			ok bool
-		)
-		if bl, isLister := s.handler.(BotLister); isLister {
-			for _, item := range bl.ListBots() {
-				if item.Name == rest {
-					b, ok = item, true
-					break
-				}
-			}
-		} else {
-			b, ok = BotInfo{Name: rest}, true
-		}
-		if !ok {
+		if !hasInfo {
 			writeError(w, http.StatusNotFound, "bot not found")
 			return
 		}
-		if !s.botVisibleTo(p, b) {
+		if !s.botVisibleTo(p, info) {
 			writeError(w, http.StatusForbidden, "not allowed to access this bot")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"bot": b})
+		resp := map[string]any{"bot": info}
+		if dyn != nil {
+			var spec BotSpec
+			if err := json.Unmarshal([]byte(dyn.Spec), &spec); err == nil {
+				resp["spec"] = spec
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+	case http.MethodPatch, http.MethodPut:
+		if s.db == nil {
+			writeError(w, http.StatusNotImplemented, "store is not enabled")
+			return
+		}
+		if dyn == nil {
+			if hasInfo {
+				writeError(w, http.StatusBadRequest, "static bots are configured in config.json and cannot be edited from the console")
+			} else {
+				writeError(w, http.StatusNotFound, "bot not found")
+			}
+			return
+		}
+		if !s.canManage(p, dyn.OwnerID) {
+			writeError(w, http.StatusForbidden, "not allowed to edit this bot")
+			return
+		}
+		upd, ok := s.handler.(BotUpdater)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "runtime bot editing is not available")
+			return
+		}
+		var existing BotSpec
+		if strings.TrimSpace(dyn.Spec) != "" {
+			_ = json.Unmarshal([]byte(dyn.Spec), &existing)
+		}
+		var req struct {
+			DisplayName    *string   `json:"display_name"`
+			Prompt         *string   `json:"prompt"`
+			Model          *string   `json:"model"`
+			Tools          *[]string `json:"tools"`
+			Skills         *[]string `json:"skills"`
+			MCPServers     *[]string `json:"mcp_servers"`
+			KnowledgeBases *[]string `json:"knowledge_bases"`
+			Connectors     *[]string `json:"connectors"`
+		}
+		if !s.decodeJSON(w, r, &req) {
+			return
+		}
+		if req.DisplayName != nil {
+			existing.DisplayName = strings.TrimSpace(*req.DisplayName)
+		}
+		if req.Prompt != nil {
+			existing.Prompt = *req.Prompt
+		}
+		if req.Model != nil {
+			existing.Model = strings.TrimSpace(*req.Model)
+		}
+		if req.Tools != nil {
+			existing.Tools = *req.Tools
+		}
+		if req.Skills != nil {
+			existing.Skills = *req.Skills
+		}
+		if req.MCPServers != nil {
+			existing.MCPServers = *req.MCPServers
+		}
+		if req.KnowledgeBases != nil {
+			existing.KnowledgeBases = *req.KnowledgeBases
+		}
+		if req.Connectors != nil {
+			existing.Connectors = *req.Connectors
+		}
+		existing.Name = rest
+		existing.OwnerID = dyn.OwnerID
+		if _, err := upd.UpdateBot(r.Context(), existing); err != nil {
+			s.log.Warn("update bot failed", "bot", rest, "err", err)
+			writeError(w, http.StatusInternalServerError, "failed to update bot")
+			return
+		}
+		s.audit(r, p, "bot.update", "bot:"+rest, "")
+		writeJSON(w, http.StatusOK, map[string]any{"bot": rest, "spec": existing})
 	case http.MethodDelete:
 		if s.db == nil {
 			writeError(w, http.StatusNotImplemented, "store is not enabled")
 			return
 		}
-		d, err := s.db.DynamicBotByName(r.Context(), rest)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				writeError(w, http.StatusNotFound, "dynamic bot not found")
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "failed to load bot")
+		if dyn == nil {
+			writeError(w, http.StatusNotFound, "dynamic bot not found")
 			return
 		}
-		if !s.canManage(p, d.OwnerID) {
+		if !s.canManage(p, dyn.OwnerID) {
 			writeError(w, http.StatusForbidden, "not allowed to uninstall this bot")
 			return
 		}

@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import {
   Activity,
   Bell,
+  Bot,
   BookOpen,
   Clock,
   FolderOpen,
@@ -43,6 +44,7 @@ export const NAV: NavItem[] = [
   { id: "workspace", label: "工作区", icon: FolderOpen, group: "workspace" },
   { id: "chat", label: "对话", icon: MessageSquare, group: "workspace" },
   { id: "group", label: "群聊", icon: Users, group: "workspace" },
+  { id: "bots", label: "机器人", icon: Bot, group: "workspace" },
   { id: "kb", label: "知识库", icon: BookOpen, group: "assistant" },
   { id: "skills", label: "技能", icon: Sparkles, group: "assistant" },
   { id: "routines", label: "例行任务", icon: Clock, group: "assistant" },

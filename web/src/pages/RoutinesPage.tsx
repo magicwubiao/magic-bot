@@ -38,6 +38,7 @@ export function RoutinesPage() {
   const [runningId, setRunningId] = useState("");
   const [creating, setCreating] = useState(false);
   const [acting, setActing] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [bot, setBot] = useState("");
@@ -86,34 +87,73 @@ export function RoutinesPage() {
     };
   }, [runsFor, toast]);
 
+  function resetForm() {
+    setEditingId(null);
+    setName("");
+    setCron("");
+    setEvent("");
+    setPlatform("");
+    setChannelID("");
+    setDryRun(false);
+    setPrompt("");
+  }
+
+  function startEdit(rt: Routine) {
+    setEditingId(rt.id);
+    setName(rt.name || "");
+    setBot(rt.bot || bot);
+    setCron(rt.cron || "");
+    setEvent(rt.event || "");
+    setPlatform(rt.platform || "");
+    setChannelID(rt.channel_id || "");
+    setDryRun(!!rt.dry_run);
+    setPrompt(rt.prompt || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   async function create() {
     if (creating) return;
     setCreating(true);
     try {
-      await api("/api/routines", {
-        method: "POST",
-        body: {
-          name: name.trim(),
-          bot,
-          cron: cron.trim(),
-          event: event.trim(),
-          platform: platform.trim(),
-          channel_id: channelID.trim(),
-          dry_run: dryRun,
-          prompt,
-        },
-      });
-      toast(tr("已创建"));
-      setName("");
-      setCron("");
-      setEvent("");
-      setPlatform("");
-      setChannelID("");
-      setDryRun(false);
-      setPrompt("");
+      if (editingId !== null) {
+        await api("/api/routines/" + encodeURIComponent(editingId), {
+          method: "PATCH",
+          body: {
+            name: name.trim(),
+            cron: cron.trim(),
+            event: event.trim(),
+            platform: platform.trim(),
+            channel_id: channelID.trim(),
+            dry_run: dryRun,
+            prompt,
+          },
+        });
+        toast(tr("已更新"));
+      } else {
+        await api("/api/routines", {
+          method: "POST",
+          body: {
+            name: name.trim(),
+            bot,
+            cron: cron.trim(),
+            event: event.trim(),
+            platform: platform.trim(),
+            channel_id: channelID.trim(),
+            dry_run: dryRun,
+            prompt,
+          },
+        });
+        toast(tr("已创建"));
+      }
+      resetForm();
       await load();
     } catch (e) {
-      toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
+      toast(
+        editingId !== null
+          ? tr("更新失败：{error}", { error: errMsg(e) })
+          : tr("创建失败：{error}", { error: errMsg(e) }),
+        true,
+      );
     } finally {
       setCreating(false);
     }
@@ -171,6 +211,7 @@ export function RoutinesPage() {
       await api("/api/routines/" + encodeURIComponent(rt.id), { method: "DELETE" });
       toast(tr("已删除"));
       if (runsFor === rt.id) setRunsFor("");
+      if (editingId === rt.id) resetForm();
       await load();
     } catch (e) {
       toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
@@ -183,7 +224,7 @@ export function RoutinesPage() {
     <>
       <div className="panel">
         <div className="panel-head">
-          <h2>{tr("例行任务（Routines）")}</h2>
+          <h2>{editingId !== null ? tr("编辑例行任务") : tr("例行任务（Routines）")}</h2>
           <span className="muted">{tr("{n} 个", { n: fmtNum(list.length) })}</span>
         </div>
         <p className="panel-sub">
@@ -202,7 +243,7 @@ export function RoutinesPage() {
           </div>
           <div className="field small">
             <label>{tr("机器人")}</label>
-            <select value={bot} onChange={(e) => setBot(e.target.value)}>
+            <select value={bot} disabled={editingId !== null} onChange={(e) => setBot(e.target.value)}>
               {bots.map((b) => (
                 <option key={b.name} value={b.name}>
                   {b.name}
@@ -246,8 +287,17 @@ export function RoutinesPage() {
             />
           </div>
           <button type="submit" className="btn" disabled={creating}>
-            {creating ? tr("创建中…") : tr("创建例行任务")}
+            {creating
+              ? tr("保存中…")
+              : editingId !== null
+                ? tr("保存修改")
+                : tr("创建例行任务")}
           </button>
+          {editingId !== null ? (
+            <button type="button" className="btn ghost" disabled={creating} onClick={resetForm}>
+              {tr("取消编辑")}
+            </button>
+          ) : null}
         </form>
         {loading ? (
           <div className="loading">{tr("加载中…")}</div>
@@ -294,6 +344,14 @@ export function RoutinesPage() {
                           onClick={() => void runNow(r)}
                         >
                           {runningId === r.id ? tr("运行中…") : tr("立即运行")}
+                        </button>{" "}
+                        <button
+                          type="button"
+                          className="btn ghost sm"
+                          disabled={!!acting}
+                          onClick={() => startEdit(r)}
+                        >
+                          {tr("编辑")}
                         </button>{" "}
                         <button
                           type="button"

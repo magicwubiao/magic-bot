@@ -118,7 +118,7 @@ func (s *HTTPServer) handleKBByID(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 2 && parts[1] == "documents":
 		s.handleKBDocuments(w, r, p, kb)
 	case len(parts) == 3 && parts[1] == "documents":
-		s.handleKBDocumentDelete(w, r, p, kb, parts[2])
+		s.handleKBDocumentItem(w, r, p, kb, parts[2])
 	case len(parts) == 2 && parts[1] == "search":
 		s.handleKBSearch(w, r, kb)
 	default:
@@ -135,6 +135,45 @@ func (s *HTTPServer) handleKBOne(w http.ResponseWriter, r *http.Request, p *Prin
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"knowledge_base": kb, "documents": docs})
+	case http.MethodPatch, http.MethodPut:
+		var req struct {
+			Name        *string `json:"name"`
+			Description *string `json:"description"`
+		}
+		if !s.decodeJSON(w, r, &req) {
+			return
+		}
+		name := kb.Name
+		desc := kb.Description
+		if req.Name != nil {
+			name = strings.TrimSpace(*req.Name)
+			if name == "" || len([]rune(name)) > 64 {
+				writeError(w, http.StatusBadRequest, "name must be 1-64 characters")
+				return
+			}
+		}
+		if req.Description != nil {
+			desc = strings.TrimSpace(*req.Description)
+			if len([]rune(desc)) > 500 {
+				writeError(w, http.StatusBadRequest, "description is too long")
+				return
+			}
+		}
+		updated, err := s.db.UpdateKB(r.Context(), kb.ID, name, desc)
+		if err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				writeError(w, http.StatusConflict, "a knowledge base with this name already exists")
+				return
+			}
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "knowledge base not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		s.audit(r, p, "kb.update", "kb:"+updated.Name, "")
+		writeJSON(w, http.StatusOK, map[string]any{"knowledge_base": updated})
 	case http.MethodDelete:
 		if err := s.db.DeleteKB(r.Context(), kb.ID); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
@@ -290,27 +329,94 @@ func looksBinary(data []byte) bool {
 	return false
 }
 
-func (s *HTTPServer) handleKBDocumentDelete(w http.ResponseWriter, r *http.Request, p *Principal, kb *store.KnowledgeBase, docRaw string) {
-	if r.Method != http.MethodDelete {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+// handleKBDocumentItem serves one document: GET returns its content, PUT/PATCH
+// updates title/content (re-chunking and re-embedding), DELETE removes it.
+func (s *HTTPServer) handleKBDocumentItem(w http.ResponseWriter, r *http.Request, p *Principal, kb *store.KnowledgeBase, docRaw string) {
 	docID, ok := parseID(docRaw)
 	if !ok {
 		writeError(w, http.StatusNotFound, "document not found")
 		return
 	}
-	if err := s.db.DeleteDocument(r.Context(), kb.ID, docID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "document not found")
+	switch r.Method {
+	case http.MethodGet:
+		doc, err := s.db.DocumentByID(r.Context(), kb.ID, docID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "document not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal server error")
-		return
+		writeJSON(w, http.StatusOK, map[string]any{"document": doc})
+	case http.MethodPut, http.MethodPatch:
+		var req struct {
+			Title   *string `json:"title"`
+			Content *string `json:"content"`
+			Mime    *string `json:"mime"`
+		}
+		if !s.decodeJSON(w, r, &req) {
+			return
+		}
+		cur, err := s.db.DocumentByID(r.Context(), kb.ID, docID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "document not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		title := cur.Title
+		content := cur.Content
+		mime := cur.Mime
+		if req.Title != nil {
+			title = strings.TrimSpace(*req.Title)
+			if len([]rune(title)) > 200 {
+				writeError(w, http.StatusBadRequest, "title is too long")
+				return
+			}
+		}
+		if req.Content != nil {
+			content = *req.Content
+		}
+		if req.Mime != nil {
+			mime = strings.TrimSpace(*req.Mime)
+		}
+		doc, err := s.kb.UpdateDocument(r.Context(), kb.ID, docID, title, mime, content)
+		if err != nil {
+			switch {
+			case errors.Is(err, kbpkg.ErrInvalid):
+				msg := strings.TrimPrefix(errors.Unwrap(err).Error(), "invalid input: ")
+				if msg == "" {
+					msg = err.Error()
+				}
+				writeError(w, http.StatusBadRequest, msg)
+			case errors.Is(err, store.ErrNotFound):
+				writeError(w, http.StatusNotFound, "document not found")
+			default:
+				s.log.Error("update kb document failed", "err", err)
+				writeError(w, http.StatusInternalServerError, "internal server error")
+			}
+			return
+		}
+		s.audit(r, p, "kb.document.update", "kb:"+kb.Name, "doc="+strconv.FormatInt(docID, 10))
+		writeJSON(w, http.StatusOK, map[string]any{"document": doc})
+	case http.MethodDelete:
+		if err := s.db.DeleteDocument(r.Context(), kb.ID, docID); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "document not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		s.kb.Invalidate()
+		s.audit(r, p, "kb.document.delete", "kb:"+kb.Name, "doc="+strconv.FormatInt(docID, 10))
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
-	s.kb.Invalidate()
-	s.audit(r, p, "kb.document.delete", "kb:"+kb.Name, "doc="+strconv.FormatInt(docID, 10))
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *HTTPServer) handleKBSearch(w http.ResponseWriter, r *http.Request, kb *store.KnowledgeBase) {

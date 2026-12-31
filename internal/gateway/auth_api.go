@@ -526,7 +526,7 @@ func (s *HTTPServer) handleKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleKeyByID(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodDelete {
+	if r.Method != http.MethodDelete && r.Method != http.MethodPatch && r.Method != http.MethodPut {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
@@ -543,6 +543,58 @@ func (s *HTTPServer) handleKeyByID(w http.ResponseWriter, r *http.Request) {
 	owner := p.UserID
 	if p.IsAdmin() {
 		owner = 0
+	}
+	if r.Method == http.MethodPatch || r.Method == http.MethodPut {
+		cur, err := s.db.APIKeyByID(r.Context(), id, owner)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "key not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		var req struct {
+			Name              *string `json:"name"`
+			RPMLimit          *int    `json:"rpm_limit"`
+			MonthlyTokenLimit *int64  `json:"monthly_token_limit"`
+		}
+		if !s.decodeJSON(w, r, &req) {
+			return
+		}
+		name := cur.Name
+		rpm := cur.RPMLimit
+		monthly := cur.MonthlyTokenLimit
+		if req.Name != nil {
+			name = strings.TrimSpace(*req.Name)
+			if name == "" || len([]rune(name)) > 80 {
+				writeError(w, http.StatusBadRequest, "name must be 1-80 characters")
+				return
+			}
+		}
+		if req.RPMLimit != nil {
+			rpm = *req.RPMLimit
+		}
+		if req.MonthlyTokenLimit != nil {
+			monthly = *req.MonthlyTokenLimit
+		}
+		if rpm < 0 || monthly < 0 {
+			writeError(w, http.StatusBadRequest, "limits must be non-negative")
+			return
+		}
+		updated, err := s.db.UpdateAPIKey(r.Context(), id, owner, name, rpm, monthly)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "key not found or already revoked")
+				return
+			}
+			s.log.Error("update api key failed", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		s.audit(r, p, "apikey.update", "key:"+strconv.FormatInt(id, 10), "name="+name)
+		writeJSON(w, http.StatusOK, map[string]any{"key": updated})
+		return
 	}
 	if err := s.db.RevokeAPIKey(r.Context(), id, owner); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

@@ -24,6 +24,7 @@ export function SkillsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState("");
+  const [editingId, setEditingId] = useState<string | number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -40,6 +41,21 @@ export function SkillsPage() {
     void load();
   }, [load]);
 
+  function resetForm() {
+    setEditingId(null);
+    setName("");
+    setDesc("");
+    setContent("");
+  }
+
+  function startEdit(s: Skill) {
+    setEditingId(s.id);
+    setName(s.name);
+    setDesc(s.description || "");
+    setContent(s.content || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   async function save() {
     if (saving) return;
     if (!name.trim()) {
@@ -48,14 +64,20 @@ export function SkillsPage() {
     }
     setSaving(true);
     try {
-      await api("/api/skills", {
-        method: "POST",
-        body: { name: name.trim(), description: desc.trim(), content },
-      });
-      toast(tr("技能已保存"));
-      setName("");
-      setDesc("");
-      setContent("");
+      if (editingId !== null) {
+        await api("/api/skills/" + editingId, {
+          method: "PATCH",
+          body: { name: name.trim(), description: desc.trim(), content },
+        });
+        toast(tr("技能已更新"));
+      } else {
+        await api("/api/skills", {
+          method: "POST",
+          body: { name: name.trim(), description: desc.trim(), content },
+        });
+        toast(tr("技能已保存"));
+      }
+      resetForm();
       await load();
     } catch (e) {
       toast(tr("保存失败：{error}", { error: errMsg(e) }), true);
@@ -94,6 +116,7 @@ export function SkillsPage() {
     try {
       await api("/api/skills/" + s.id, { method: "DELETE" });
       toast(tr("已删除"));
+      if (editingId === s.id) resetForm();
       await load();
     } catch (e) {
       toast(tr("删除失败：{error}", { error: errMsg(e) }), true);
@@ -105,7 +128,7 @@ export function SkillsPage() {
   return (
     <div className="panel">
       <div className="panel-head">
-        <h2>{tr("技能（Skills）")}</h2>
+        <h2>{editingId !== null ? tr("编辑技能") : tr("技能（Skills）")}</h2>
         <span className="muted">{tr("{n} 个", { n: fmtNum(list.length) })}</span>
       </div>
       <p className="panel-sub">
@@ -128,7 +151,11 @@ export function SkillsPage() {
           />
         </div>
         <button type="button" className="btn" disabled={saving} onClick={() => void save()}>
-          {saving ? tr("保存中…") : tr("保存技能")}</button>
+          {saving ? tr("保存中…") : editingId !== null ? tr("保存修改") : tr("保存技能")}</button>
+        {editingId !== null ? (
+          <button type="button" className="btn ghost" disabled={saving} onClick={resetForm}>
+            {tr("取消编辑")}</button>
+        ) : null}
       </div>
       {loading ? (
         <div className="loading">{tr("加载中…")}</div>
@@ -159,6 +186,13 @@ export function SkillsPage() {
                   </td>
                   <td className="nowrap">{fmtTime(s.updated_at)}</td>
                   <td className="nowrap">
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      disabled={!!pending}
+                      onClick={() => startEdit(s)}
+                    >
+                      {tr("编辑")}</button>{" "}
                     <button
                       type="button"
                       className="btn ghost sm"

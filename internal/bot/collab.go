@@ -78,6 +78,27 @@ func (m *Manager) ProvisionBot(ctx context.Context, spec gateway.BotSpec) (strin
 	return fn(ctx, spec)
 }
 
+// BotUpdaterFunc rebuilds an existing runtime bot from an updated spec.
+type BotUpdaterFunc func(ctx context.Context, spec gateway.BotSpec) (string, error)
+
+// SetUpdater wires runtime bot editing to the bot factory.
+func (m *Manager) SetUpdater(fn BotUpdaterFunc) {
+	m.mu.Lock()
+	m.updater = fn
+	m.mu.Unlock()
+}
+
+// UpdateBot implements gateway.BotUpdater.
+func (m *Manager) UpdateBot(ctx context.Context, spec gateway.BotSpec) (string, error) {
+	m.mu.RLock()
+	fn := m.updater
+	m.mu.RUnlock()
+	if fn == nil {
+		return "", fmt.Errorf("runtime bot editing is not configured")
+	}
+	return fn(ctx, spec)
+}
+
 // Has reports whether a bot with name is registered.
 func (m *Manager) Has(name string) bool {
 	m.mu.RLock()

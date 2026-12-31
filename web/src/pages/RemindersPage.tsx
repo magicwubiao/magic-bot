@@ -23,6 +23,40 @@ export function RemindersPage() {
   const [bot, setBot] = useState("");
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  function toLocalInput(iso?: string): string {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return (
+      d.getFullYear() +
+      "-" +
+      pad(d.getMonth() + 1) +
+      "-" +
+      pad(d.getDate()) +
+      "T" +
+      pad(d.getHours()) +
+      ":" +
+      pad(d.getMinutes())
+    );
+  }
+
+  function resetForm() {
+    setEditingId(null);
+    setText("");
+    setWhen("");
+    setBot("");
+  }
+
+  function startEdit(r: Reminder) {
+    setEditingId(r.id);
+    setText(r.text);
+    setWhen(toLocalInput(r.due_at));
+    setBot(r.bot || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   const load = useCallback(async () => {
     try {
@@ -47,16 +81,28 @@ export function RemindersPage() {
     }
     setBusy(true);
     try {
-      await api("/api/reminders", {
-        method: "POST",
-        body: { text: text.trim(), when: when.trim(), bot: bot || undefined },
-      });
-      toast(tr("已创建提醒"));
-      setText("");
-      setWhen("");
+      if (editingId !== null) {
+        await api("/api/reminders/" + encodeURIComponent(editingId), {
+          method: "PATCH",
+          body: { text: text.trim(), when: when.trim() },
+        });
+        toast(tr("提醒已更新"));
+      } else {
+        await api("/api/reminders", {
+          method: "POST",
+          body: { text: text.trim(), when: when.trim(), bot: bot || undefined },
+        });
+        toast(tr("已创建提醒"));
+      }
+      resetForm();
       await load();
     } catch (e) {
-      toast(tr("创建失败：{error}", { error: errMsg(e) }), true);
+      toast(
+        editingId !== null
+          ? tr("更新失败：{error}", { error: errMsg(e) })
+          : tr("创建失败：{error}", { error: errMsg(e) }),
+        true,
+      );
     } finally {
       setBusy(false);
     }
@@ -77,6 +123,7 @@ export function RemindersPage() {
     try {
       await api("/api/reminders/" + encodeURIComponent(id), { method: "DELETE" });
       toast(tr("已取消"));
+      if (editingId === id) resetForm();
       await load();
     } catch (e) {
       toast(tr("取消失败：{error}", { error: errMsg(e) }), true);
@@ -89,7 +136,7 @@ export function RemindersPage() {
     <>
       <div className="panel">
         <div className="panel-head">
-          <h2>{tr("新建提醒")}</h2>
+          <h2>{editingId !== null ? tr("编辑提醒") : tr("新建提醒")}</h2>
         </div>
         <div className="panel-sub">
           {tr("到点后会在右上角通知中心（站内推送）提醒你，同时可通过对话中的 remind 工具由模型自动创建。")}{" "}
@@ -121,7 +168,7 @@ export function RemindersPage() {
           </div>
           <div className="field">
             <label>{tr("机器人（可选）")}</label>
-            <select value={bot} onChange={(e) => setBot(e.target.value)}>
+            <select value={bot} disabled={editingId !== null} onChange={(e) => setBot(e.target.value)}>
               <option value="">{tr("默认")}</option>
               {bots.map((b) => (
                 <option key={b.name} value={b.name}>
@@ -131,8 +178,13 @@ export function RemindersPage() {
             </select>
           </div>
           <button type="submit" className="btn" disabled={busy}>
-            {busy ? tr("创建中…") : tr("创建提醒")}
+            {busy ? tr("保存中…") : editingId !== null ? tr("保存修改") : tr("创建提醒")}
           </button>
+          {editingId !== null ? (
+            <button type="button" className="btn ghost" disabled={busy} onClick={resetForm}>
+              {tr("取消编辑")}
+            </button>
+          ) : null}
         </form>
       </div>
 
@@ -163,7 +215,14 @@ export function RemindersPage() {
                     <td>{r.text}</td>
                     <td>{r.bot || "-"}</td>
                     <td>{r.platform}</td>
-                    <td>
+                    <td className="nowrap">
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        disabled={!!removing}
+                        onClick={() => startEdit(r)}
+                      >
+                        {tr("编辑")}</button>{" "}
                       <button
                         type="button"
                         className="btn ghost sm"

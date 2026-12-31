@@ -131,6 +131,24 @@ func (d *DB) KBByName(ctx context.Context, name string) (*KnowledgeBase, error) 
 	return kb, nil
 }
 
+// UpdateKB renames a knowledge base and/or changes its description.
+func (d *DB) UpdateKB(ctx context.Context, id int64, name, description string) (*KnowledgeBase, error) {
+	now := d.now().UTC()
+	res, err := d.ExecContext(ctx,
+		`UPDATE knowledge_bases SET name = ?, description = ?, updated_at = ? WHERE id = ?`,
+		name, description, formatTime(now), id)
+	if err != nil {
+		if isUniqueErr(err) {
+			return nil, ErrConflict
+		}
+		return nil, fmt.Errorf("store: update kb: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return d.KBByID(ctx, id)
+}
+
 // DeleteKB removes a knowledge base and its documents/chunks.
 func (d *DB) DeleteKB(ctx context.Context, id int64) error {
 	res, err := d.ExecContext(ctx, `DELETE FROM knowledge_bases WHERE id = ?`, id)
@@ -204,6 +222,68 @@ func (d *DB) ListDocuments(ctx context.Context, kbID int64) ([]Document, error) 
 		out = append(out, doc)
 	}
 	return out, rows.Err()
+}
+
+// DocumentByID returns one document including its stored text content.
+func (d *DB) DocumentByID(ctx context.Context, kbID, docID int64) (*Document, error) {
+	var doc Document
+	var created string
+	err := d.QueryRowContext(ctx,
+		`SELECT id, kb_id, title, mime, size, content, chunks, status, error, created_at FROM kb_documents WHERE id = ? AND kb_id = ?`,
+		docID, kbID).Scan(&doc.ID, &doc.KBID, &doc.Title, &doc.Mime, &doc.Size, &doc.Content, &doc.Chunks, &doc.Status, &doc.Error, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: get document: %w", err)
+	}
+	doc.CreatedAt = parseTime(created)
+	return &doc, nil
+}
+
+// ReplaceDocument updates a document's metadata/content and swaps its chunks
+// (and embeddings) in a single transaction. The document id is preserved.
+func (d *DB) ReplaceDocument(ctx context.Context, doc *Document, chunks []string, embeddings [][]float32) error {
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: replace document: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := d.now().UTC()
+	if doc.Status == "" {
+		doc.Status = "ready"
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE kb_documents SET title = ?, mime = ?, size = ?, content = ?, chunks = ?, status = ?, error = ? WHERE id = ? AND kb_id = ?`,
+		doc.Title, doc.Mime, doc.Size, doc.Content, len(chunks), doc.Status, doc.Error, doc.ID, doc.KBID)
+	if err != nil {
+		return fmt.Errorf("store: update document: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM kb_chunks WHERE doc_id = ?`, doc.ID); err != nil {
+		return fmt.Errorf("store: clear chunks: %w", err)
+	}
+	for i, c := range chunks {
+		var vec []byte
+		if i < len(embeddings) && len(embeddings[i]) > 0 {
+			vec = encodeVector(embeddings[i])
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO kb_chunks (kb_id, doc_id, seq, content, embedding, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			doc.KBID, doc.ID, i, c, vec, formatTime(now)); err != nil {
+			return fmt.Errorf("store: insert chunk: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE knowledge_bases SET updated_at = ? WHERE id = ?`, formatTime(now), doc.KBID); err != nil {
+		return fmt.Errorf("store: touch kb: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit document: %w", err)
+	}
+	doc.Chunks = len(chunks)
+	return nil
 }
 
 // DeleteDocument removes one document and its chunks.

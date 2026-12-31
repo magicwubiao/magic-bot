@@ -29,6 +29,11 @@ export function KeysPage() {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState("");
+  const [editingId, setEditingId] = useState<string | number | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editRpm, setEditRpm] = useState("0");
+  const [editMonthly, setEditMonthly] = useState("0");
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -70,6 +75,47 @@ export function KeysPage() {
     }
   }
 
+  function startEdit(k: APIKey) {
+    setEditingId(k.id);
+    setEditName(k.name || "default");
+    setEditRpm(String(k.rpm_limit || 0));
+    setEditMonthly(String(k.monthly_token_limit || 0));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function resetEdit() {
+    setEditingId(null);
+    setEditName("");
+    setEditRpm("0");
+    setEditMonthly("0");
+  }
+
+  async function saveEdit() {
+    if (saving || editingId === null) return;
+    if (!editName.trim()) {
+      toast(tr("请填写名称"), true);
+      return;
+    }
+    setSaving(true);
+    try {
+      await api("/api/keys/" + editingId, {
+        method: "PATCH",
+        body: {
+          name: editName.trim(),
+          rpm_limit: Number(editRpm || 0),
+          monthly_token_limit: Number(editMonthly || 0),
+        },
+      });
+      toast(tr("已保存"));
+      resetEdit();
+      await load();
+    } catch (e) {
+      toast(tr("保存失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function revoke(k: APIKey) {
     if (revoking) return;
     if (
@@ -85,6 +131,7 @@ export function KeysPage() {
     try {
       await api("/api/keys/" + k.id, { method: "DELETE" });
       toast(tr("已撤销"));
+      if (editingId === k.id) resetEdit();
       await load();
     } catch (e) {
       toast(tr("撤销失败：{error}", { error: errMsg(e) }), true);
@@ -149,6 +196,48 @@ export function KeysPage() {
         </div>
       </div>
 
+      {editingId !== null ? (
+        <div className="panel">
+          <div className="panel-head">
+            <h2>{tr("编辑 API Key")}</h2>
+          </div>
+          <div className="inline-form">
+            <div className="field">
+              <label>{tr("名称")}</label>
+              <input
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                maxLength={80}
+              />
+            </div>
+            <div className="field small">
+              <label>{tr("RPM 限制")}</label>
+              <input
+                type="number"
+                min={0}
+                value={editRpm}
+                onChange={(e) => setEditRpm(e.target.value)}
+              />
+            </div>
+            <div className="field small">
+              <label>{tr("月度 Token 上限")}</label>
+              <input
+                type="number"
+                min={0}
+                value={editMonthly}
+                onChange={(e) => setEditMonthly(e.target.value)}
+              />
+            </div>
+            <button type="button" className="btn" disabled={saving} onClick={() => void saveEdit()}>
+              {saving ? tr("保存中…") : tr("保存修改")}
+            </button>
+            <button type="button" className="btn ghost" disabled={saving} onClick={resetEdit}>
+              {tr("取消编辑")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="panel">
         <div className="panel-head">
           <h2>{tr("我的 API Keys")}</h2>
@@ -201,15 +290,24 @@ export function KeysPage() {
                         {k.last_used_at ? fmtTime(k.last_used_at) : <span className="muted">{tr("从未")}</span>}
                       </td>
                       <td className="nowrap">{fmtTime(k.created_at)}</td>
-                      <td>
+                      <td className="nowrap">
                         {enabled ? (
-                          <button
-                            type="button"
-                            className="btn danger sm"
-                            disabled={revoking === String(k.id)}
-                            onClick={() => void revoke(k)}
-                          >
-                            {revoking === String(k.id) ? tr("处理中…") : tr("撤销")}</button>
+                          <>
+                            <button
+                              type="button"
+                              className="btn ghost sm"
+                              disabled={!!revoking}
+                              onClick={() => startEdit(k)}
+                            >
+                              {tr("编辑")}</button>{" "}
+                            <button
+                              type="button"
+                              className="btn danger sm"
+                              disabled={revoking === String(k.id)}
+                              onClick={() => void revoke(k)}
+                            >
+                              {revoking === String(k.id) ? tr("处理中…") : tr("撤销")}</button>
+                          </>
                         ) : null}
                       </td>
                     </tr>

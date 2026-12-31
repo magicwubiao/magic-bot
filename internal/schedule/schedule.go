@@ -187,6 +187,28 @@ func (s *Scheduler) Add(bot, platform, channelID, text string, dueAt time.Time) 
 	return job, nil
 }
 
+// Update changes the text and/or due time of a pending reminder.
+func (s *Scheduler) Update(id, text string, dueAt time.Time) (Job, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.jobs {
+		if s.jobs[i].ID != id {
+			continue
+		}
+		if strings.TrimSpace(text) != "" {
+			s.jobs[i].Text = strings.TrimSpace(text)
+		}
+		if !dueAt.IsZero() {
+			s.jobs[i].DueAt = dueAt
+		}
+		if err := s.saveLocked(); err != nil {
+			s.log.Error("save schedules failed", "err", err)
+		}
+		return s.jobs[i], true
+	}
+	return Job{}, false
+}
+
 // List returns the pending reminders of one conversation, ordered by due time.
 func (s *Scheduler) List(bot, platform, channelID string) []Job {
 	s.mu.Lock()

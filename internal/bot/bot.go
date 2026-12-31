@@ -84,6 +84,7 @@ type UsageSink func(ctx context.Context, rec UsageRecord)
 // Bot is a single conversational persona.
 type Bot struct {
 	name       string
+	display    string
 	model      string
 	system     string
 	memoryBase string // base memory path resolved per turn/identity
@@ -153,6 +154,7 @@ func New(name string, cfg config.BotConfig, model string, client llm.Client, ses
 	}
 	return &Bot{
 		name:       name,
+		display:    strings.TrimSpace(cfg.DisplayName),
 		model:      model,
 		system:     cfg.SystemPrompt,
 		memoryBase: MemoryPath(dataDir, name, cfg),
@@ -175,6 +177,15 @@ func (b *Bot) Name() string { return b.name }
 
 // Model returns the model id this bot uses.
 func (b *Bot) Model() string { return b.model }
+
+// DisplayName returns the human friendly label configured for the bot
+// (falling back to the bot name).
+func (b *Bot) DisplayName() string {
+	if b.display != "" {
+		return b.display
+	}
+	return b.name
+}
 
 // SetApprovals configures human-in-the-loop approval for tool calls matching
 // askFirst patterns and a hard deny list (anti-jobs).

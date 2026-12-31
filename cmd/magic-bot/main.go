@@ -384,6 +384,33 @@ func run() error {
 		return name, nil
 	})
 
+	// Runtime editing (POST/PATCH /api/bots): rebuild an existing dynamic bot
+	// from its updated spec and persist it so the change survives restarts.
+	manager.SetUpdater(func(ctx context.Context, spec gateway.BotSpec) (string, error) {
+		provisionMu.Lock()
+		defer provisionMu.Unlock()
+		name := slugify(spec.Name)
+		if name == "" {
+			return "", fmt.Errorf("invalid bot name")
+		}
+		if _, ok := cfg.Bots[name]; ok {
+			return "", fmt.Errorf("static bot %q cannot be edited", name)
+		}
+		if !manager.Has(name) {
+			return "", fmt.Errorf("bot %q not found", name)
+		}
+		bcfg := configFromSpec(cfg, spec)
+		if err := buildBot(name, bcfg); err != nil {
+			return "", err
+		}
+		manager.SetOwner(name, spec.OwnerID)
+		raw, _ := json.Marshal(spec)
+		if err := db.UpsertDynamicBot(ctx, &store.DynamicBot{Name: name, OwnerID: spec.OwnerID, Spec: string(raw)}); err != nil {
+			logger.Warn("persist dynamic bot failed", "bot", name, "err", err)
+		}
+		return name, nil
+	})
+
 	// Restore previously provisioned dynamic bots.
 	if dynamics, err := db.ListDynamicBots(context.Background()); err != nil {
 		logger.Warn("list dynamic bots failed", "err", err)

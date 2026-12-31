@@ -18,6 +18,8 @@ interface KB {
 interface KBDoc {
   id: number;
   title: string;
+  content?: string;
+  mime?: string;
   chunks?: number;
   size?: number;
   status?: string;
@@ -49,6 +51,11 @@ export function KBPage() {
   const [docBusy, setDocBusy] = useState(false);
   const [removing, setRemoving] = useState("");
   const [uploadNote, setUploadNote] = useState("");
+  const [editingKB, setEditingKB] = useState(false);
+  const [kbEditName, setKbEditName] = useState("");
+  const [kbEditDesc, setKbEditDesc] = useState("");
+  const [editingDoc, setEditingDoc] = useState<number | null>(null);
+  const [loadingDoc, setLoadingDoc] = useState(false);
 
   const loadList = useCallback(async () => {
     try {
@@ -81,6 +88,10 @@ export function KBPage() {
       return;
     }
     setHits(null);
+    setEditingKB(false);
+    setEditingDoc(null);
+    setDocTitle("");
+    setDocContent("");
     void loadDetail(currentId);
   }, [currentId, loadDetail]);
 
@@ -109,6 +120,107 @@ export function KBPage() {
     }
   }
 
+  function startEditKB() {
+    if (!current) return;
+    setKbEditName(current.kb.name);
+    setKbEditDesc(current.kb.description || "");
+    setEditingKB(true);
+  }
+
+  async function updateKB() {
+    if (!current || kbBusy) return;
+    const name = kbEditName.trim();
+    if (!name) {
+      toast(tr("请填写知识库名称"), true);
+      return;
+    }
+    setKbBusy(true);
+    try {
+      await api("/api/kb/" + current.kb.id, {
+        method: "PATCH",
+        body: { name, description: kbEditDesc.trim() },
+      });
+      toast(tr("知识库已更新"));
+      setEditingKB(false);
+      await loadDetail(current.kb.id);
+      await loadList();
+    } catch (e) {
+      toast(tr("更新失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setKbBusy(false);
+    }
+  }
+
+  async function startEditDoc(doc: KBDoc) {
+    if (!current || loadingDoc) return;
+    setLoadingDoc(true);
+    try {
+      const data = await api<{ document?: KBDoc }>(
+        "/api/kb/" + current.kb.id + "/documents/" + doc.id,
+      );
+      const d = data.document;
+      if (!d) return;
+      setEditingDoc(doc.id);
+      setDocTitle(d.title || "");
+      setDocContent(d.content || "");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (e) {
+      toast(tr("加载文档失败：{error}", { error: errMsg(e) }), true);
+    } finally {
+      setLoadingDoc(false);
+    }
+  }
+
+  function cancelEditDoc() {
+    setEditingDoc(null);
+    setDocTitle("");
+    setDocContent("");
+  }
+
+  async function saveDoc(title: string, content: string, fromForm = false) {
+    if (!current || docBusy) return;
+    if (!content.trim()) {
+      toast(tr("请填写文档内容"), true);
+      return;
+    }
+    setDocBusy(true);
+    try {
+      if (editingDoc !== null) {
+        await api("/api/kb/" + current.kb.id + "/documents/" + editingDoc, {
+          method: "PUT",
+          body: { title: title || tr("未命名文档"), content },
+        });
+        toast(tr("文档已更新"));
+        setEditingDoc(null);
+        if (fromForm) {
+          setDocTitle("");
+          setDocContent("");
+        }
+      } else {
+        await api("/api/kb/" + current.kb.id + "/documents", {
+          method: "POST",
+          body: { title: title || tr("未命名文档"), content, mime: "text/plain" },
+        });
+        toast(tr("文档已入库"));
+        if (fromForm) {
+          setDocTitle("");
+          setDocContent("");
+        }
+      }
+      await loadDetail(current.kb.id);
+      await loadList();
+    } catch (e) {
+      toast(
+        editingDoc !== null
+          ? tr("更新失败：{error}", { error: errMsg(e) })
+          : tr("入库失败：{error}", { error: errMsg(e) }),
+        true,
+      );
+    } finally {
+      setDocBusy(false);
+    }
+  }
+
   async function deleteKB() {
     if (!current || removing) return;
     if (
@@ -134,32 +246,6 @@ export function KBPage() {
     }
   }
 
-  async function addDoc(title: string, content: string, fromForm = false) {
-    if (!current || docBusy) return;
-    if (!content.trim()) {
-      toast(tr("请填写文档内容"), true);
-      return;
-    }
-    setDocBusy(true);
-    try {
-      await api("/api/kb/" + current.kb.id + "/documents", {
-        method: "POST",
-        body: { title: title || tr("未命名文档"), content, mime: "text/plain" },
-      });
-      toast(tr("文档已入库"));
-      if (fromForm) {
-        setDocTitle("");
-        setDocContent("");
-      }
-      await loadDetail(current.kb.id);
-      await loadList();
-    } catch (e) {
-      toast(tr("入库失败：{error}", { error: errMsg(e) }), true);
-    } finally {
-      setDocBusy(false);
-    }
-  }
-
   async function onFile(ev: ChangeEvent<HTMLInputElement>) {
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = "";
@@ -171,7 +257,7 @@ export function KBPage() {
     setUploadNote(tr("正在读取并上传 {name} …", { name: file.name }));
     try {
       const text = await file.text();
-      await addDoc(file.name, text);
+      await saveDoc(file.name, text);
     } catch (e) {
       toast(tr("读取文件失败：{error}", { error: errMsg(e) }), true);
     } finally {
@@ -194,6 +280,11 @@ export function KBPage() {
     try {
       await api("/api/kb/" + current.kb.id + "/documents/" + doc.id, { method: "DELETE" });
       toast(tr("文档已删除"));
+      if (editingDoc === doc.id) {
+        setEditingDoc(null);
+        setDocTitle("");
+        setDocContent("");
+      }
       await loadDetail(current.kb.id);
       await loadList();
     } catch (e) {
@@ -302,14 +393,60 @@ export function KBPage() {
                     : tr(" · 关键词检索模式")}
                 </div>
               </div>
-              <button
-                type="button"
-                className="btn danger sm"
-                disabled={removing === "kb"}
-                onClick={() => void deleteKB()}
-              >
-                {removing === "kb" ? tr("处理中…") : tr("删除知识库")}</button>
+              <div className="nowrap">
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  disabled={kbBusy}
+                  onClick={startEditKB}
+                >
+                  {tr("编辑")}</button>{" "}
+                <button
+                  type="button"
+                  className="btn danger sm"
+                  disabled={removing === "kb"}
+                  onClick={() => void deleteKB()}
+                >
+                  {removing === "kb" ? tr("处理中…") : tr("删除知识库")}</button>
+              </div>
             </div>
+            {editingKB ? (
+              <form
+                className="inline-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void updateKB();
+                }}
+              >
+                <div className="field small">
+                  <label>{tr("名称")}</label>
+                  <input
+                    value={kbEditName}
+                    maxLength={64}
+                    onChange={(e) => setKbEditName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>{tr("描述")}</label>
+                  <input
+                    value={kbEditDesc}
+                    maxLength={500}
+                    onChange={(e) => setKbEditDesc(e.target.value)}
+                  />
+                </div>
+                <button type="submit" className="btn" disabled={kbBusy}>
+                  {kbBusy ? tr("保存中…") : tr("保存修改")}
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={kbBusy}
+                  onClick={() => setEditingKB(false)}
+                >
+                  {tr("取消编辑")}
+                </button>
+              </form>
+            ) : null}
             <div className="panel-sub" style={{ marginTop: 8 }}>
               {tr("支持粘贴文本或上传纯文本文件（.txt / .md / .csv / .json 等），单文档上限 4 MiB。")}</div>
             {uploadNote ? <div className="note">{uploadNote}</div> : null}
@@ -317,9 +454,14 @@ export function KBPage() {
               className="inline-form"
               onSubmit={(e) => {
                 e.preventDefault();
-                void addDoc(docTitle.trim() || tr("未命名文档"), docContent, true);
+                void saveDoc(docTitle.trim() || tr("未命名文档"), docContent, true);
               }}
             >
+              {editingDoc !== null ? (
+                <div className="note" style={{ flexBasis: "100%" }}>
+                  {tr("正在编辑文档 #{id}", { id: editingDoc })}
+                </div>
+              ) : null}
               <div className="field small">
                 <label>{tr("文档标题")}</label>
                 <input
@@ -332,24 +474,39 @@ export function KBPage() {
               <div className="field" style={{ flex: "1 1 100%" }}>
                 <label>{tr("文档内容")}</label>
                 <textarea
-                  rows={4}
+                  rows={editingDoc !== null ? 8 : 4}
                   value={docContent}
                   placeholder={tr("粘贴要入库的文本…")}
                   onChange={(e) => setDocContent(e.target.value)}
                 />
               </div>
               <button type="submit" className="btn" disabled={docBusy}>
-                {docBusy ? tr("保存中…") : tr("保存文档")}
+                {docBusy
+                  ? tr("保存中…")
+                  : editingDoc !== null
+                    ? tr("保存修改")
+                    : tr("保存文档")}
               </button>
-              <label className="btn ghost" style={{ cursor: "pointer" }}>
-                {tr("上传文本文件")}{" "}
-                <input
-                  type="file"
-                  accept=".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,text/plain"
-                  style={{ display: "none" }}
-                  onChange={(e) => void onFile(e)}
-                />
-              </label>
+              {editingDoc !== null ? (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={docBusy}
+                  onClick={cancelEditDoc}
+                >
+                  {tr("取消编辑")}
+                </button>
+              ) : (
+                <label className="btn ghost" style={{ cursor: "pointer" }}>
+                  {tr("上传文本文件")}{" "}
+                  <input
+                    type="file"
+                    accept=".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,text/plain"
+                    style={{ display: "none" }}
+                    onChange={(e) => void onFile(e)}
+                  />
+                </label>
+              )}
             </form>
 
             <div className="panel-head" style={{ marginTop: 6 }}>
@@ -391,7 +548,14 @@ export function KBPage() {
                           )}
                         </td>
                         <td className="nowrap">{fmtTime(d.created_at)}</td>
-                        <td>
+                        <td className="nowrap">
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            disabled={loadingDoc}
+                            onClick={() => void startEditDoc(d)}
+                          >
+                            {tr("编辑")}</button>{" "}
                           <button
                             type="button"
                             className="btn danger sm"

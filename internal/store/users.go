@@ -252,6 +252,43 @@ func nullTimePtr(ns sql.NullString) *time.Time {
 	return &t
 }
 
+// APIKeyByID returns one key owned by userID (userID 0 lets admins read any).
+func (d *DB) APIKeyByID(ctx context.Context, id, userID int64) (*APIKey, error) {
+	q := `SELECT id, user_id, name, prefix, key_hash, rpm_limit, monthly_token_limit, enabled, last_used_at, created_at, revoked_at FROM api_keys WHERE id = ?`
+	args := []any{id}
+	if userID > 0 {
+		q += ` AND user_id = ?`
+		args = append(args, userID)
+	}
+	k, err := scanAPIKey(d.QueryRowContext(ctx, q, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: api key by id: %w", err)
+	}
+	return k, nil
+}
+
+// UpdateAPIKey changes the name and limits of an unrevoked key. A zero userID
+// lets admins update any key.
+func (d *DB) UpdateAPIKey(ctx context.Context, id, userID int64, name string, rpmLimit int, monthlyTokenLimit int64) (*APIKey, error) {
+	q := `UPDATE api_keys SET name = ?, rpm_limit = ?, monthly_token_limit = ? WHERE id = ? AND revoked_at IS NULL`
+	args := []any{name, rpmLimit, monthlyTokenLimit, id}
+	if userID > 0 {
+		q += ` AND user_id = ?`
+		args = append(args, userID)
+	}
+	res, err := d.ExecContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: update api key: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return d.APIKeyByID(ctx, id, userID)
+}
+
 // RevokeAPIKey marks a key revoked. A zero userID lets admins revoke any key.
 func (d *DB) RevokeAPIKey(ctx context.Context, id, userID int64) error {
 	now := d.now().UTC()

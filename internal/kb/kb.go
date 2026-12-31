@@ -143,6 +143,53 @@ func (s *Service) AddDocument(ctx context.Context, kbID int64, title, mime, cont
 	return doc, nil
 }
 
+// UpdateDocument re-chunks (and re-embeds) an existing document, keeping its
+// id and creation time.
+func (s *Service) UpdateDocument(ctx context.Context, kbID, docID int64, title, mime, content string) (*store.Document, error) {
+	content = strings.TrimSpace(strings.ReplaceAll(content, "\r\n", "\n"))
+	if content == "" {
+		return nil, fmt.Errorf("%w: document content is required", ErrInvalid)
+	}
+	doc, err := s.db.DocumentByID(ctx, kbID, docID)
+	if err != nil {
+		return nil, err
+	}
+	chunks := ChunkText(content, DefaultChunkRunes, DefaultChunkOverlap)
+	if len(chunks) == 0 {
+		return nil, fmt.Errorf("%w: document has no indexable text", ErrInvalid)
+	}
+	if len(chunks) > maxChunksPerDocument {
+		return nil, fmt.Errorf("%w: document is too large (%d chunks, limit %d)", ErrInvalid, len(chunks), maxChunksPerDocument)
+	}
+	if strings.TrimSpace(title) != "" {
+		doc.Title = strings.TrimSpace(title)
+	}
+	if strings.TrimSpace(mime) != "" {
+		doc.Mime = strings.TrimSpace(mime)
+	}
+	doc.Content = content
+	doc.Size = int64(len(content))
+	doc.Status = "ready"
+	doc.Error = ""
+	var vectors [][]float32
+	if s.HasEmbeddings() {
+		start := time.Now()
+		v, err := s.embedChunks(ctx, chunks)
+		if err != nil {
+			s.log.Warn("embedding failed, storing chunks without vectors", "kb_id", kbID, "title", doc.Title, "err", err)
+			doc.Error = "embedding failed: " + err.Error()
+		} else {
+			vectors = v
+			s.log.Info("embedded document", "kb_id", kbID, "chunks", len(chunks), "elapsed_ms", time.Since(start).Milliseconds())
+		}
+	}
+	if err := s.db.ReplaceDocument(ctx, doc, chunks, vectors); err != nil {
+		return nil, err
+	}
+	s.Invalidate()
+	return doc, nil
+}
+
 func (s *Service) embedChunks(ctx context.Context, chunks []string) ([][]float32, error) {
 	out := make([][]float32, len(chunks))
 	for start := 0; start < len(chunks); start += embedBatchSize {
